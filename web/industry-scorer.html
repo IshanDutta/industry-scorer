@@ -2146,6 +2146,11 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
  *   5. Industries with fewer than 15 companies in the sector are left out.
  *   6. Group by industry, largest first; top N per industry, the industry's total
  *      market cap from every company in it, and industries ranked by total cap.
+ *   Folds: a few of FMP's industry labels hold only a handful of companies that plainly
+ *   belong in a bigger industry (FMP files Lionsgate under Technology / "Media &
+ *   Entertainment" while Netflix and Paramount are in Communication Services /
+ *   "Entertainment"). FOLD moves those companies into their real industry, even across
+ *   sectors; the folded label is no longer an industry of its own.
  */
 (function (root) {
   "use strict";
@@ -2167,6 +2172,56 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   };
   const ETF = { Technology: "XLK", "Financial Services": "XLF", "Consumer Cyclical": "XLY", "Consumer Defensive": "XLP", "Basic Materials": "XLB",
     "Communication Services": "XLC", Healthcare: "XLV", Industrials: "XLI", Energy: "XLE", Utilities: "XLU", "Real Estate": "XLRE" };
+
+  /**
+   * FMP labels whose few companies belong in another industry. in: the sector FMP files the label under; to: the
+   * industry they join; sector: that industry's sector when it's another one; bySymbol: a company that belongs
+   * somewhere else than the rest ([industry, sector or null]).
+   */
+  const FOLD = {
+    "Media & Entertainment": { in: "Technology", to: "Entertainment", sector: "Communication Services", why: "FMP's few film and TV studios filed under Technology (Lionsgate, MSG Knicks); Netflix, Disney and Paramount (Skydance) are in Entertainment" },
+    "Asset Management - Cryptocurrency": { in: "Financial Services", to: "Asset Management", why: "a few small crypto holding companies" },
+    "Asset Management - Global": { in: "Financial Services", to: "Asset Management", why: "one company (AlTi Global)" },
+    "Banks": { in: "Financial Services", to: "Banks - Regional", why: "Itaú and American Savings Bank; Itaú's Brazilian peer Bradesco is in Banks - Regional" },
+    "Financial - Diversified": { in: "Financial Services", to: "Shell Companies", why: "one blank-check company" },
+    "Oil & Gas Energy": { in: "Energy", to: "Regulated Gas", sector: "Utilities", why: "one propane distributor (Suburban Propane); UGI, which owns AmeriGas, is in Regulated Gas" },
+    "Medical - Equipment & Services": { in: "Healthcare", to: "Medical - Devices", why: "one insulin-pump maker (MiniMed)" },
+    "Agricultural - Commodities/Milling": { in: "Industrials", to: "Agricultural Farm Products", sector: "Consumer Defensive", why: "one small farm-products company" },
+    "Business Equipment & Supplies": { in: "Industrials", to: "Specialty Business Services", bySymbol: { XRX: ["Computer Hardware", "Technology"] }, why: "office supplies (ACCO) and Xerox, whose printer peer HP is in Computer Hardware" },
+    "Construction": { in: "Industrials", to: "Construction Materials", sector: "Basic Materials", why: "one doors-and-windows maker (JELD-WEN); Masco, Fortune Brands and Owens Corning are in Construction Materials" },
+    "Environmental Services": { in: "Industrials", to: "Industrial - Pollution & Treatment Controls", why: "one fire-retardant maker" },
+    "General Transportation": { in: "Industrials", to: "Integrated Freight & Logistics", why: "two small transport companies" },
+    "Industrial - Infrastructure Operations": { in: "Industrials", to: "Real Estate - Services", sector: "Real Estate", why: "one parking-garage owner" },
+    "Industrial - Specialties": { in: "Industrials", to: "Industrial - Machinery", why: "CSW Industrials and AZZ (building, HVAC and electrical products, like Carrier and Lennox in Industrial - Machinery)" },
+    "Manufacturing - Miscellaneous": { in: "Industrials", to: "Manufacturing - Metal Fabrication", why: "one contract manufacturer (Proto Labs)" },
+    "Real Estate - Diversified": { in: "Real Estate", to: "Real Estate - Services", why: "one company (IRSA), already listed in Real Estate - Services too" },
+  };
+  /** Where a company with FMP label `industry` belongs: { industry, sector (null = the label's own sector), from (the folded label, or null) }. */
+  function home(industry, symbol = "") {
+    const f = FOLD[String(industry || "").trim()];
+    if (!f) return { industry, sector: null, from: null };
+    const s = f.bySymbol?.[String(symbol || "").toUpperCase()];
+    return { industry: s ? s[0] : f.to, sector: (s ? s[1] : f.sector) || f.in, from: industry };
+  }
+  /** True for an FMP label that is folded into another industry (it isn't an industry of its own here). */
+  const folded = (name) => !!FOLD[String(name || "").trim()];
+  /** The extra screener pulls a sector needs: folded labels from other sectors whose companies join this one. */
+  function extraQueries(sector) {
+    const out = [];
+    for (const [label, f] of Object.entries(FOLD)) {
+      const targets = [f.sector || f.in, ...Object.values(f.bySymbol || {}).map((x) => x[1] || f.in)];
+      if (f.in !== sector && targets.includes(sector)) out.push({ ...sectorQuery(f.in), industry: label });
+    }
+    return out;
+  }
+  /** A saved sector record without the folded industries (older runs saved them as industries of their own). */
+  function dropFolded(rec) {
+    if (!rec || typeof rec !== "object") return rec;
+    if (Array.isArray(rec.names)) rec.names = rec.names.filter((n) => !folded(n));
+    if (rec.done && typeof rec.done === "object") for (const k of Object.keys(rec.done)) if (Array.isArray(rec.done[k])) rec.done[k] = rec.done[k].filter((n) => !folded(n));
+    if (rec.rows && typeof rec.rows === "object") for (const k of Object.keys(rec.rows)) if (folded(k)) delete rec.rows[k];
+    return rec;
+  }
 
   /** Step 1. "XLK" / "Information Technology" -> "Technology". Unknown input -> null. */
   function normalizeSector(input, known = SECTORS) {
@@ -2218,23 +2273,27 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       const why = reasonDropped(r);
       if (why) { drop(why); continue; }
       if (usOnly && r.country !== "US") { drop("not US-headquartered"); continue; }
-      clean.push({ symbol: r.symbol, companyName: String(r.companyName || r.symbol), industry: String(r.industry).trim(), sector: r.sector || sector,
+      // Folds: a company under a folded label joins its real industry, here or in another sector's pull.
+      const h = home(String(r.industry).trim(), r.symbol), rs = r.sector || sector;
+      if (h.from && sector && h.sector !== sector) { drop("in another sector's industry"); continue; }
+      clean.push({ symbol: r.symbol, companyName: String(r.companyName || r.symbol), industry: h.from ? h.industry : String(r.industry).trim(), sector: h.from ? h.sector : rs,
         marketCap: Number(r.marketCap), exchangeShortName: r.exchangeShortName || r.exchange, country: r.country || "",
-        avgVolume: Number(r.avgVolume), price: Number(r.price) });
+        avgVolume: Number(r.avgVolume), price: Number(r.price), ...(h.from ? { listed_industry: h.from } : {}) });
     }
     clean.sort((a, b) => b.marketCap - a.marketCap);
     // Step 4: one row per company. Another class of the same company has the same
     // normalized name (GOOGL/GOOG, FOXA/FOX); a security that carries its parent's
     // exact market cap with a name starting the same way (a listed note or
     // preferred, whose ticker starts like the parent's: BN -> BNJ, BNH) is the same issuer too. The larger market cap comes first, so it's kept.
-    const seen = new Set(), kept = [];
+    const seen = new Set(), kept = [], syms = new Set();
     const firsts = [];
     for (const r of clean) {
       const key = E.normalizeCompanyName(r.companyName);
       const first = key.split(" ")[0];
       const twin = kept.some((k, i) => firsts[i] === first && k.symbol.slice(0, 2) === r.symbol.slice(0, 2) && Math.abs(k.marketCap - r.marketCap) <= k.marketCap * 1e-6);
+      if (syms.has(r.symbol)) { drop("listed twice"); continue; }
       if (seen.has(key) || twin) { drop("duplicate share class"); continue; }
-      seen.add(key); kept.push(r); firsts.push(first);
+      seen.add(key); syms.add(r.symbol); kept.push(r); firsts.push(first);
     }
     // Step 6 grouping (kept is already largest first).
     const byInd = new Map();
@@ -2251,7 +2310,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return { sector, industries, pruned, dropped, total: kept.length, raw: (rows || []).length };
   }
 
-  const Universe = { SECTORS, ALIASES, ETF, SYMBOL_RE, NON_OPERATING_RE, normalizeSector, sectorQuery, reasonDropped, organize };
+  const Universe = { SECTORS, ALIASES, ETF, SYMBOL_RE, NON_OPERATING_RE, FOLD, home, folded, extraQueries, dropFolded, normalizeSector, sectorQuery, reasonDropped, organize };
   if (typeof module !== "undefined" && module.exports) module.exports = Universe;
   else root.Universe = Universe;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -10832,6 +10891,7 @@ Reply with ONLY this JSON:
     return bs >= 0.5 ? best : null;
   }
   const CO = () => (typeof module !== "undefined" && module.exports ? require("./company.js") : root.Company);
+  const UNI = () => (typeof module !== "undefined" && module.exports ? require("./universe.js") : root.Universe);
   const SECTORS = ["Technology", "Financial Services", "Consumer Cyclical", "Consumer Defensive", "Basic Materials", "Communication Services", "Healthcare", "Industrials", "Energy", "Utilities", "Real Estate"];
   const SECTOR_ALIAS = { "consumer cyclicals": "Consumer Cyclical", "consumer staples": "Consumer Defensive", "health care": "Healthcare", "materials": "Basic Materials", "information technology": "Technology", "financials": "Financial Services", "consumer discretionary": "Consumer Cyclical", "telecommunication services": "Communication Services" };
   const sectorName = (s) => { const k = lc(s).trim(); return SECTOR_ALIAS[k] || SECTORS.find((x) => lc(x) === k) || null; };
@@ -10948,10 +11008,12 @@ Reply with ONLY this JSON:
       const r = find(h);
       if (r) return { ...out, industry: r.c.industry, sector: r.c.sector || null, slug: r.c.slug, via: r.via, top50: true, rank: r.c.rank ?? null, run_symbol: r.c.symbol };
       const e = eodBy.get(tick(h.ticker)) || (h.industry ? h : null);
-      const ei = e?.industry ? toFmpIndustry(e.industry) : null;
-      if (ei) return { ...out, industry: ei, sector: e.sector || null, via: ei === e.industry ? "EODHD" : `EODHD (${e.industry})` };
+      const ei0 = e?.industry ? toFmpIndustry(e.industry) : null, eh = ei0 ? UNI()?.home(ei0, h.ticker) : null, ei = eh?.from ? eh.industry : ei0;
+      if (ei) return { ...out, industry: ei, sector: (eh?.from && eh.sector) || e.sector || null, via: ei === e.industry ? "EODHD" : `EODHD (${e.industry})` };
       const p = profiles[tick(h.ticker)];
-      if (p?.industry) return { ...out, industry: p.industry, sector: sectorName(p.sector) || p.sector || null, via: "FMP profile" };
+      // A folded FMP label (Universe.FOLD) reads as the industry the company was moved to.
+      const ph = p?.industry ? UNI()?.home(p.industry, h.ticker) : null;
+      if (p?.industry) return { ...out, industry: ph?.from ? ph.industry : p.industry, sector: (ph?.from && ph.sector) || sectorName(p.sector) || p.sector || null, via: ph?.from ? `FMP profile (${p.industry})` : "FMP profile" };
       return out;
     });
   }
@@ -16703,6 +16765,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     const job = (async () => {
       try {
         const rows = await fmp("search", Universe.sectorQuery(sector));
+        // Companies FMP files under a folded label in another sector that belong here (Lionsgate -> Entertainment).
+        for (const q of Universe.extraQueries(sector)) { const r = await optional(() => fmp("search", q), []); if (Array.isArray(r)) rows.push(...r); }
         S.sectorPull[sector] = { rows, at: Date.now(), loading: null, error: null };
         return organizePull(sector);
       } catch (e) { S.sectorPull[sector] = { ...(S.sectorPull[sector] || {}), loading: null, error: errText(e) }; throw e; }
@@ -16712,6 +16776,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   }
   /** Which sector an industry belongs to: from a sector already opened, else one screener row. */
   async function sectorFor(name) {
+    if (Universe.folded(name)) name = Universe.home(name).industry;
     if (S.sectorOf[name]) return S.sectorOf[name];
     const saved = S.industries[slug(name)]?.sector; if (saved) return (S.sectorOf[name] = saved);
     const rows = await fmp("search", { endpoint: "search-company-screener", industry: name, exchange: "NASDAQ,NYSE,AMEX", isEtf: false, isFund: false, isActivelyTrading: true, limit: 1 });
@@ -17057,6 +17122,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       // The sector pull failed (e.g. too large a response): same rules, applied to this industry's own pull.
       fallback = true;
       const rows = await fmp("search", { ...Universe.sectorQuery(sector), industry: name });
+      for (const q of Universe.extraQueries(sector)) { const r = await optional(() => fmp("search", q), []); if (Array.isArray(r)) rows.push(...r); }
       org = Universe.organize(rows, { topN: CFG.topN, minCompanies: CFG.minCompanies, usOnly: usOnly(), sector });
     }
     const bucket = org.industries.find((x) => x.industry === name);
@@ -17961,7 +18027,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     return into;
   }
   const secKey = (sector, part) => `sector:${slug(sector)}${part ? ":" + part : ""}`;
-  const secGet = (sector, part = "") => idbGet(secKey(sector, part));
+  // Older runs saved FMP's folded labels as industries of their own; the sector record leaves them out (Universe.FOLD).
+  const secGet = (sector, part = "") => idbGet(secKey(sector, part)).then((r) => (part ? r : Universe.dropFolded(r)));
   const secPut = (sector, part, v) => idbPut(secKey(sector, part), jsonSafe(v));
   const STORE_CHUNK = 250;
   async function saveRec(sr) {
@@ -19692,6 +19759,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   /** The only way an industry gets analyzed: the viewer clicks it. Choosing another industry clears the previous one. */
   async function choose(name) {
     if (busy()) return;
+    if (Universe.folded(name)) name = Universe.home(name).industry;
     if (_saveName) await flush();
     if (S.selected && S.selected !== name) forget(S.selected);
     S.selected = name; S.pickerOpen = false; S.filter = ""; S.notices = []; S.agentError = null; S.restored = null;
@@ -21334,7 +21402,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
    */
   async function coIndex({ force = false } = {}) {
     if (S.coIdx && !force) return S.coIdx;
-    const saved = (await idbGet("index")) || [];
+    const saved = ((await idbGet("index")) || []).filter((x) => !Universe.folded(x.name));
     const prev = (await idbGet("coIndex")) || { runs: {}, cos: {} };
     const runs = {}, cos = {};
     for (const x of saved) {
@@ -21504,7 +21572,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
         if (!S.mcp) throw new Error("open this page in Claude to look up a company that isn't in a saved industry");
         prof = (await optional(() => fmp("company", { endpoint: "profile-symbol", symbol: sym }), []))?.[0];
         if (!prof) throw new Error(`FMP doesn't recognize ${sym}`);
-        industry = prof.industry;
+        industry = Universe.home(prof.industry, sym).industry;
       }
       co.industry = industry;
       const rec = industry ? await runGet(slug(industry)).catch(() => null) : null;
@@ -25008,7 +25076,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
 
   /** A stock, read without writing: its industry run, numbers, written analysis and calls. */
   async function cmpStock(sym, ci, info, step) {
-    const hit = ci.cos[sym]; let industry = hit?.industry || info?.industry || "";
+    const hit = ci.cos[sym]; let industry = hit?.industry || (info?.industry ? Universe.home(info.industry, sym).industry : "");
     const co = { sym, idx: {}, data: null, run: null, row: null };
     step("its industry report");
     const rec = industry ? await runGet(slug(industry)).catch(() => null) : null;
@@ -27870,7 +27938,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     renderPicker();
     try {
       const rows = await fmp("directory", { endpoint: "available-industries" });
-      INDUSTRIES = [...new Set(rows.map((r) => String(r?.industry || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      INDUSTRIES = [...new Set(rows.map((r) => String(r?.industry || "").trim()).filter((n) => n && !Universe.folded(n)))].sort((a, b) => a.localeCompare(b));
       S.industriesError = INDUSTRIES.length ? null : "FMP returned an empty industry list. Reload the page to try again.";
     } catch (e) { S.industriesError = errText(e); }
     renderPicker();
@@ -27890,7 +27958,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   })();
   // Reopen the run this browser was last on, exactly as it was saved.
   const restored = (async () => {
-    S.saved = (await idbGet("index")) || [];
+    S.saved = ((await idbGet("index")) || []).filter((x) => !Universe.folded(x.name));
     S.copyAt = (await idbGet("copyAt").catch(() => null)) || {};
     for (const x of S.saved) S.savedAt[x.slug] = x.saved_at;
     // Clear the false "macro" gap older sector runs saved (their macro report is there), so they don't read as unfinished.
