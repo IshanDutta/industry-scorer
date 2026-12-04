@@ -32,6 +32,8 @@ const backfill = env.BACKFILL === "1", lean = env.LEAN === "1";
 // Industries named by hand (the Update button): each gets the lead model's full update, about $1-2.50 an industry, so
 // the stop is $3 an industry plus $1 (a day's share would stop it part way and lose the work).
 const asked = backfill ? 0 : String(env.INDUSTRIES || "").split(";").map((x) => x.trim()).filter(Boolean).length;
+// "*" (a sector's Update button): every industry of the sector, so the stop counts them all.
+const askedAll = !backfill && String(env.INDUSTRIES || "").trim() === "*";
 const out = rows.filter((x) => !only.length || only.includes(x.sector)).map((x) => { const b = total && !backfill ? Math.round((total * x.n / all) * 100) / 100 : 0;
-  return { sector: x.sector, budget: b ? String(b) : "", safety: lean ? String(Math.round((1 + 0.15 * (env.LEAN_MISSING === "1" ? x.lacking : x.n)) * 100) / 100) : backfill ? String(Math.round((1 + 0.2 * x.n) * 100) / 100) : asked ? String(Math.max(Math.round((1 + 3 * asked) * 100) / 100, b ? Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100 : 0)) : b ? String(Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100) : "" }; });
+  return { sector: x.sector, budget: b ? String(b) : "", safety: lean ? String(Math.round((1 + 0.15 * (env.LEAN_MISSING === "1" ? x.lacking : x.n)) * 100) / 100) : backfill ? String(Math.round((1 + 0.2 * x.n) * 100) / 100) : asked ? String(Math.max(Math.round((1 + 3 * (askedAll ? x.n : asked)) * 100) / 100, b ? Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100 : 0)) : b ? String(Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100) : "" }; });
 process.stdout.write(JSON.stringify(out));

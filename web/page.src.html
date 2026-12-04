@@ -95,6 +95,7 @@ label.check { display: inline-flex; gap: 8px; align-items: center; font-size: 13
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .notice { border-radius: var(--r); padding: 12px 14px; font-size: 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .notice.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.sec-gh { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .sec-gh .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .notice.err { background: var(--err-bg); color: var(--err-ink); }
 .notice.info { background: var(--sunk); color: var(--ink); }
 .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; flex-basis: 100%; }
@@ -3366,7 +3367,9 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (busy() || !S.mcp || !S.sample) return;
     // asked: someone pressed Update on these industries, so each gets the lead model's full update and fresh calls,
     // whatever the day brought.
-    asked = !!(asked && names?.length && !backfill && !refresh);
+    // "*" (the sector's Update button): every industry of the sector, each with the full update.
+    if (names?.length === 1 && names[0] === "*") { names = null; asked = !!(asked && !backfill && !refresh); }
+    else asked = !!(asked && names?.length && !backfill && !refresh);
     const dr = S.dailyRun = { sector, phase: "data", label: "Starting the daily update", done: [], quiet: [], revised: [], failed: [], sections: [], sectionsFailed: [], held: [], calls: 0, of: 0, working: new Set() };
     try {
       const rec = await secGet(sector);
@@ -5090,7 +5093,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       : rec?.finished_at ? `<button data-sector-view="${esc(sec)}" class="primary">Open the overview (${esc(ago(rec.finished_at))})</button>${added.length ? `<button class="primary" data-sector-add="${esc(sec)}" ${dis} title="${esc(added.join(", "))}">Add the ${added.length} industr${added.length === 1 ? "y" : "ies"} not analyzed yet</button>` : ""}<button data-sector-run="${esc(sec)}" ${dis}>Analyze all ${n} again</button>`
       : `<button class="primary" data-sector-run="${esc(sec)}" ${dis}>Analyze all ${n} industries</button>`;
     const gh = `https://github.com/${GH_REPO}`;
-    const ghRow = `<div class="small muted">On GitHub, with your API key: <a class="btnlink" href="${gh}/actions/workflows/run-${slug(sec)}.yml" target="_blank" rel="noopener">Run ${esc(sec)} on GitHub</a> then press "Run workflow" there. It continues an unfinished run and reuses what earlier sectors researched; tick "add_new" there to analyze only the industries a finished sector doesn't have yet. When it's done: <button class="sm" data-pull-sector="${esc(sec)}" ${busy() || S.pulling ? "disabled" : ""}>${S.pulling === sec ? "Pulling" : `Pull ${esc(sec)} from GitHub`}</button> (the copy last brought into this page), or for the very latest, <a class="btnlink" href="${gh}/raw/exports/runs/${slug(sec)}.json.gz" target="_blank" rel="noopener">Download latest results</a> and bring the file in with Import results files (in the industry picker).</div>`;
+    const ghRow = secGithubRow(sec, rec?.names?.length || n);
     return `<div class="sector-run"><div><b>Analyze every ${esc(sec)} industry with one click.</b> <span class="small muted">Each industry gets the full report it gets on its own: its data, scores, KPI and earnings-call analysts, customers and suppliers, macro, world events, trade relations, rule books, regulatory verdict and lead strategist. What the industries share is researched once for the whole sector (the macro series and what's driving them, the world situations and their facts, each country's relationship with the US, each regulator's rules and their fact-check), and each industry's analysts then write what it means for that industry. About ${est.sector.toLocaleString()} Claude calls instead of about ${est.single.toLocaleString()} running them one by one, on your own Claude usage. Keep this page open while it runs (it keeps going in a background tab); progress is saved after every step, and reopening the page carries on.</span></div>
       <div class="actions">${btns}</div>${rec?.done?.H?.length ? callsFresh(sec, rec) : ""}${ghRow}</div>`;
   }
@@ -9865,6 +9868,72 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return "";
   }
 
+  // ============================================================= A whole sector, on GitHub
+  /**
+   * Each sector has Update and Pull buttons. Update writes pfjobs/sc-<sector> and fires the same task as an industry's
+   * Update; the task starts daily-update.yml with industries "*", so every industry of the sector gets the lead model's
+   * full update (run name "Update all of <sector>", 1-5 hours, about $2.75 an industry; a run that reaches GitHub's
+   * time limit keeps every industry it finished, and pressing Update again continues). When the run is done, the page
+   * gets the newest from GitHub by itself (updateFromGithub: the copy task, then the import). Pull does that copy and
+   * import without updating anything.
+   */
+  const SEC_COST = 2.75;
+  const secJobId = (sec) => "sc-" + fileSlug(sec).slice(0, 61);
+  const secJob = (sec) => { const x = S.ghJobs?.[secJobId(sec)], age = Date.now() - Date.parse(x?.started_at || x?.requested_at || 0);
+    return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 6.5 * 3600000)) ? x : null; };
+  const secPulledKey = (id) => "ams.secPulled." + id;
+  async function secUpdate(sec) {
+    if (secJob(sec)) return;
+    if (S.secConfirm !== sec) { S.secConfirm = sec; renderPicker(); return; } // the first tap asks to confirm (it spends real money)
+    S.secConfirm = null;
+    if (!(await ghCan())) { S.notices = [{ kind: "err", text: "Updating on GitHub needs this page open in Claude, with Claude Code Remote allowed for it." }]; renderAll(); return; }
+    const db = await outlookDb(), id = secJobId(sec), at = new Date().toISOString();
+    const req = { id, kind: "sector", sector: sec, industries: "*", file: `runs/${fileSlug(sec)}.json.gz`, requested_at: at };
+    const doc = { state: "queued", kind: "sector", sector: sec, request: JSON.stringify(req), requested_at: at, started_at: null, done_at: null, result: null, path: null, run_url: null };
+    (S.ghJobs ||= {})[id] = doc; renderPicker();
+    try { await db.doc("pfjobs/" + id).set(doc); secWatch(sec); ghTimer();
+      await S.mcp.callTool(PF_SERVER, "fire_trigger", { trigger_id: PF_TRIGGER, text: "ANALYZE " + id }, { cache: false }); }
+    catch (e) { const c = e?.code, why = c === "not_granted" || c === "declined" ? "this page isn't allowed to use Claude Code Remote: allow it when asked, then press Update again" : e?.message || c || String(e);
+      S.ghJobs[id] = { ...doc, state: "failed", result: `Couldn't start it on GitHub (${why}).`, done_at: new Date().toISOString() };
+      await db.doc("pfjobs/" + id).set(S.ghJobs[id]).catch(() => {}); }
+    renderPicker();
+  }
+  async function secWatch(sec) {
+    const id = secJobId(sec), db = await outlookDb().catch(() => null); if (!db || JOB || (S.ghWatched ||= {})[id]) return; S.ghWatched[id] = true;
+    try { db.doc("pfjobs/" + id).onSnapshot((snap) => { const x = snap.exists ? snap.data() : null; const was = S.ghJobs?.[id]?.state; (S.ghJobs ||= {})[id] = x;
+      if (x?.state === "running" || x?.state === "queued") ghTimer();
+      // Done (in the last day, and not brought in yet): get the newest from GitHub, which brings this sector in.
+      if (x?.state === "done" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) {
+        let pulled = null; try { pulled = localStorage.getItem(secPulledKey(id)); } catch {}
+        if (pulled !== x.done_at) { try { localStorage.setItem(secPulledKey(id), x.done_at); } catch {} secPullSoon(); }
+      }
+      if (x?.state !== was) renderPicker(); }, () => {}); } catch {}
+  }
+  /** Get the newest from GitHub as soon as nothing else is running (the copy task, then the import). */
+  function secPullSoon() {
+    if (!busy() && !S.pulling && !syncPending()) { updateFromGithub(); return; }
+    if (S.secPullTimer) return;
+    S.secPullTimer = setInterval(() => { if (busy() || S.pulling || syncPending()) return; clearInterval(S.secPullTimer); S.secPullTimer = null; updateFromGithub(); }, 30000);
+  }
+  /** The sector box's GitHub row: Update every industry, Pull, and how the last update went. */
+  function secGithubRow(sec, n) {
+    if (JOB) return "";
+    secWatch(sec);
+    const x = S.ghJobs?.[secJobId(sec)], on = secJob(sec), est = Math.max(1, Math.round(n * SEC_COST));
+    const run = x?.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>.` : "";
+    const can = !!PF_TRIGGER && !!S.mcp && !busy();
+    const confirmIt = S.secConfirm === sec;
+    const upd = on ? `<button class="primary" disabled>Updating ${esc(sec)} on GitHub</button>`
+      : `<button class="primary" data-sec-update="${esc(sec)}" ${can ? "" : "disabled"} title="Every ${esc(sec)} industry gets fresh data, the lead strategist's full update of its analysis and new 1M-12M calls, on GitHub with your API key. Usually 1-5 hours; a run that reaches GitHub's 6-hour limit keeps every industry it finished, and pressing Update again continues. The result comes into this page by itself.">${confirmIt ? `Tap again to update all ${n} industries (about $${est})` : `Update all ${n} ${esc(sec)} industries on GitHub`}</button>${confirmIt ? `<button class="sm" data-sec-cancel="1">Cancel</button>` : ""}`;
+    const pull = `<button data-sec-pull="${esc(sec)}" ${busy() || S.pulling || syncPending() ? "disabled" : ""} title="Copies what GitHub has now (every sector that changed) into this page and saves it here. Updates nothing.">${syncPending() ? "Getting the newest from GitHub" : S.pulling ? "Pulling" : `Pull ${esc(sec)} from GitHub`}</button>`;
+    let note = "";
+    if (on) { const m = Math.max(0, Math.round((Date.now() - Date.parse(on.started_at || on.requested_at)) / 60000));
+      note = `<div class="notice info"><span><b>Updating every ${esc(sec)} industry on GitHub</b>: ${on.state === "queued" ? "starting the run" : `running, ${m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`} so far`} (usually 1-5 hours). When it's done, the page gets it from GitHub and saves it by itself, even if you close it and come back later.${run}</span></div>`; }
+    else if (x?.state === "done" && x.done_at && Date.now() - Date.parse(x.done_at) < 3 * 24 * 3600000) note = `<div class="small muted">Last updated on GitHub ${esc(ago(x.done_at))}.${run}</div>`;
+    else if (x?.state === "failed" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) note = `<div class="notice err"><span><b>The last ${esc(sec)} update didn't finish:</b> ${esc(String(x.result || "no reason given").replace(/\.$/, ""))}.${run} Whatever it finished is kept: Pull brings it in, and Update continues.</span></div>`;
+    return `<div class="sec-gh"><div class="actions">${upd}${pull}</div>${note}<div class="small muted">Update: every industry in ${esc(sec)} brought fully up to date on GitHub, about $${SEC_COST.toFixed(2)} an industry on your API key. Pull: brings in what GitHub already has.</div></div>`;
+  }
+
   // ============================================================= One company's or one fund's analysis, on GitHub
   /**
    * The Companies and Funds tabs write their analysis on GitHub when they can: the same request document (pfjobs/<id>,
@@ -9929,7 +9998,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (S.ghTimer) return;
     S.ghTimer = setInterval(() => { if (!S.mcp || !PF_TRIGGER) return; const now = Date.now();
       for (const [id, x] of Object.entries(S.ghJobs || {})) { if (x?.state !== "running") continue; const st = Date.parse(x.started_at || x.requested_at || 0);
-        if (!(now - st > 12 * 60000) || now - st > 3 * 3600000) continue; const last = (S.ghAutoAt ||= {})[id] || 0; if (now - last < 10 * 60000) continue; S.ghAutoAt[id] = now;
+        if (!(now - st > 12 * 60000) || now - st > (id.startsWith("sc-") ? 6.5 : 3) * 3600000) continue; const last = (S.ghAutoAt ||= {})[id] || 0; if (now - last < 10 * 60000) continue; S.ghAutoAt[id] = now;
         S.mcp.callTool(PF_SERVER, "fire_trigger", { trigger_id: PF_TRIGGER, text: "FETCH " + id }, { cache: false }).catch(() => {}); }
       if (S.co?.ghRun) renderCompany(); if (S.fund?.ghRun) renderFund(); if (S.tab === "compare" && S.cmp?.an && cmpJob(S.cmp.an.subs.map((x) => x.sym))) renderCompare(); }, 60000);
   }
@@ -13072,6 +13141,9 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (t.dataset.pullSector) { pullFromGithub(t.dataset.pullSector); return; }
     if (t.dataset.pullAll) { updateFromGithub(); return; }
     if (t.dataset.indUpdate) { indUpdate(t.dataset.indUpdate); return; }
+    if (t.dataset.secUpdate) { secUpdate(t.dataset.secUpdate); return; }
+    if (t.dataset.secCancel) { S.secConfirm = null; renderPicker(); return; }
+    if (t.dataset.secPull) { updateFromGithub(); return; }
     if (t.dataset.sectorAdd) { runSector(t.dataset.sectorAdd, { addNew: true }); return; }
     if (t.dataset.sectorFresh) { if (!confirm(`Start the ${t.dataset.sectorFresh} run over from scratch? Saved progress for this sector run is discarded (finished industries stay saved until they're redone).`)) return; runSector(t.dataset.sectorFresh, { fresh: true }); return; }
     if (t.dataset.sectorView) { if (busy() && S.sectorRun?.sector !== t.dataset.sectorView) return; (async () => { if (_saveName) await flush(); if (S.selected) forget(S.selected); S.selected = null; S.sectorView = t.dataset.sectorView; if (!(S.sectorView in S.sectorRec)) S.sectorRec[S.sectorView] = (await secGet(S.sectorView).catch(() => null)) || null; S.pickerOpen = false; window.scrollTo({ top: 0, behavior: "auto" }); renderAll(); })(); return; }
