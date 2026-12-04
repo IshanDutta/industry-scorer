@@ -16564,7 +16564,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (Array.isArray(p)) return p;
     if (p && typeof p === "object" && Array.isArray(p.data)) return p.data;
     if (p && typeof p === "object" && Object.keys(p).length === 0) return [];
-    throw { code: "bad_payload", message: typeof p === "string" ? p.slice(0, 240) : "FMP returned an unexpected response." };
+    throw { code: "bad_payload", message: typeof p === "string" ? p.slice(0, 240) : p && typeof p === "object" ? `FMP returned an unexpected response: ${JSON.stringify(p).slice(0, 200)}` : "FMP returned an unexpected response." };
   }
   let eodNext = 0, eodSearchNext = 0;
   async function eodCall(tool, input) {
@@ -16804,18 +16804,20 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   async function fetchHistory(name, weights) {
     const exs = Object.entries(weights).filter(([, w]) => w >= 0.1).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([e]) => e);
     const primary = exs[0] || "NASDAQ";
-    const perfRows = [], peRows = [];
+    const perfRows = [], peRows = [], errs = [];
+    // Like optional(), but keeps what FMP said when a piece fails, so a short history can say why.
+    const got = async (fn) => { try { return await fn(); } catch (e) { if (STOP_ALL.has(e?.code)) throw e; const m = String(e?.message || e?.code || e).slice(0, 160); if (errs.length < 3 && !errs.includes(m)) errs.push(m); return []; } };
     const end = today();
     for (let y = 2008; y <= Number(end.slice(0, 4)); y += 3) {
       const from = `${y}-01-01`, to = y + 2 >= Number(end.slice(0, 4)) ? end : `${y + 2}-12-31`;
       for (const ex of exs.length ? exs : [primary]) {
-        const r = await optional(() => fmp("marketPerformance", { endpoint: "historical-industry-performance", industry: name, exchange: ex, from_date: from, to_date: to }), []);
-        perfRows.push(...(r || []).map((x) => ({ ...x, exchange: x.exchange || ex })));
+        const r = await got(() => fmp("marketPerformance", { endpoint: "historical-industry-performance", industry: name, exchange: ex, from_date: from, to_date: to }));
+        perfRows.push(...(Array.isArray(r) ? r : []).map((x) => ({ ...x, exchange: x.exchange || ex })));
       }
-      if (y >= 2008) { const r = await optional(() => fmp("marketPerformance", { endpoint: "historical-industry-pe", industry: name, exchange: primary, from_date: from, to_date: to }), []); peRows.push(...(r || []).map((x) => ({ ...x, exchange: x.exchange || primary }))); }
+      if (y >= 2008) { const r = await got(() => fmp("marketPerformance", { endpoint: "historical-industry-pe", industry: name, exchange: primary, from_date: from, to_date: to })); peRows.push(...(Array.isArray(r) ? r : []).map((x) => ({ ...x, exchange: x.exchange || primary }))); }
     }
     const ief = await cached("ief", () => optional(async () => toSeries(await fmp("chart", { endpoint: "historical-price-eod-dividend-adjusted", symbol: "IEF", from_date: "2008-01-01", to_date: end })), null));
-    return { perfRows, peRows, primary, ief };
+    return { perfRows, peRows, primary, ief, errs };
   }
   /** The other industries in the sector: 1-year performance and today's P/E, plus the sector ETF. */
   /** Shared fetches reused across industries within 30 minutes (a sector run fetches each once). */
@@ -26480,8 +26482,11 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       const d = S.industries[slug(key)], cons = d?.constituents || [];
       let w = exchangeWeights(cons.map((c) => ({ exchange: c.exchange || c.exchangeShortName, market_cap: c.market_cap || c.marketCap })));
       if (!Object.keys(w).length) w = { NASDAQ: 0.5, NYSE: 0.5 };
-      const h = await fetchHistory(key, w), ls = History.levelSeries(h.perfRows, w);
-      const out = ls.dates.length > 400 ? { dates: ls.dates, values: ls.levels } : null; if (out) (S.twIndSer ||= {})[key] = out; return out;
+      // A short answer is tried once more after a pause; if it's still short, say why (and don't keep the miss for 6 hours).
+      let h, ls;
+      for (let k = 0; k < 2; k++) { h = await fetchHistory(key, w); ls = History.levelSeries(h.perfRows, w); if (ls.dates.length > 400) break; if (!k) await sleep(5000); }
+      if (ls.dates.length <= 400) throw new Error(`only ${ls.dates.length} days of the industry's price history came back from FMP (${h.perfRows.length} rows for ${Object.keys(w).join(" and ") || "no exchange"}${h.errs.length ? `; FMP said: ${h.errs.join(" / ")}` : ""})`);
+      const out = { dates: ls.dates, values: ls.levels }; (S.twIndSer ||= {})[key] = out; return out;
     }, 6 * 3600 * 1000);
   }
   /** One industry's Times like this for every window, with the historian's notes (reused when the same stretches come back). */

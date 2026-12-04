@@ -1,5 +1,6 @@
 // Which sectors the daily update runs today, and each one's share of the monthly Claude budget.
-// Usage: node daily-plan.mjs <dir with runs/*.json.gz>   Env: MONTH_BUDGET (total $ a month, all sectors), ONLY (comma list), BACKFILL=1
+// Usage: node daily-plan.mjs <dir with runs/*.json.gz>   Env: MONTH_BUDGET (total $ a month, all sectors), ONLY (comma list), BACKFILL=1,
+// INDUSTRIES ("a; b": industries named by hand, which get a bigger stop)
 // Prints a JSON array [{sector, budget, safety}] for the workflow's matrix. Shares follow each sector's number of
 // industries; `safety` is a hard stop for one day (3.2 times its daily share plus $0.03 an industry: the page plans the
 // day within its share, and only a big day may spend up to three days' share), in case something runs away.
@@ -28,6 +29,9 @@ const days = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMon
 // The history pass (BACKFILL=1): no monthly share; a stop at about $0.20 an industry plus $1. The outlook pass (LEAN=1): $0.15 an industry plus $1.
 // A normal day's stop includes $0.02 an industry for the outlooks remade after the calls move.
 const backfill = env.BACKFILL === "1", lean = env.LEAN === "1";
+// Industries named by hand (the Update button): each gets the lead model's full update, about $1-2.50 an industry, so
+// the stop is $3 an industry plus $1 (a day's share would stop it part way and lose the work).
+const asked = backfill ? 0 : String(env.INDUSTRIES || "").split(";").map((x) => x.trim()).filter(Boolean).length;
 const out = rows.filter((x) => !only.length || only.includes(x.sector)).map((x) => { const b = total && !backfill ? Math.round((total * x.n / all) * 100) / 100 : 0;
-  return { sector: x.sector, budget: b ? String(b) : "", safety: lean ? String(Math.round((1 + 0.15 * (env.LEAN_MISSING === "1" ? x.lacking : x.n)) * 100) / 100) : backfill ? String(Math.round((1 + 0.2 * x.n) * 100) / 100) : b ? String(Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100) : "" }; });
+  return { sector: x.sector, budget: b ? String(b) : "", safety: lean ? String(Math.round((1 + 0.15 * (env.LEAN_MISSING === "1" ? x.lacking : x.n)) * 100) / 100) : backfill ? String(Math.round((1 + 0.2 * x.n) * 100) / 100) : asked ? String(Math.max(Math.round((1 + 3 * asked) * 100) / 100, b ? Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100 : 0)) : b ? String(Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100) : "" }; });
 process.stdout.write(JSON.stringify(out));
