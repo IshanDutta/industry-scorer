@@ -89,6 +89,15 @@ with `sector` and `industries` set (run name "Update <industry>"; `JOB_ASKED=1`,
 full update and fresh calls whatever the day brought, with no monthly cap), then packs that industry's records
 (`runner/pack-industry.mjs`) into `pfparts`. The page brings them in (`indWatch`, `indApply`, `importRecords`).
 
+## Folded industries
+
+A few FMP industry labels hold only a handful of companies that plainly belong in a bigger industry (FMP files
+Lionsgate under Technology / "Media & Entertainment" while Netflix and Skydance are in Communication Services /
+"Entertainment"). `Universe.FOLD` in `web/universe.js` moves them into their real industry, across sectors when needed
+(`extraQueries` adds the other sector's pull); the folded label is hidden everywhere (picker, saved list, sector records
+via `secGet`, company index) and FMP profiles and fund holdings read through `Universe.home`. Add a label there when
+FMP's taxonomy leaves another stray; keep real small industries (Aluminum, Department Stores) as they are.
+
 ## Update everything from GitHub
 
 The button fires the `SYNC_TRIGGER` task (prompt in `runner/update-task.md`; the live task needs the same prompt). It

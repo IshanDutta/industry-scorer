@@ -31,6 +31,7 @@
     return bs >= 0.5 ? best : null;
   }
   const CO = () => (typeof module !== "undefined" && module.exports ? require("./company.js") : root.Company);
+  const UNI = () => (typeof module !== "undefined" && module.exports ? require("./universe.js") : root.Universe);
   const SECTORS = ["Technology", "Financial Services", "Consumer Cyclical", "Consumer Defensive", "Basic Materials", "Communication Services", "Healthcare", "Industrials", "Energy", "Utilities", "Real Estate"];
   const SECTOR_ALIAS = { "consumer cyclicals": "Consumer Cyclical", "consumer staples": "Consumer Defensive", "health care": "Healthcare", "materials": "Basic Materials", "information technology": "Technology", "financials": "Financial Services", "consumer discretionary": "Consumer Cyclical", "telecommunication services": "Communication Services" };
   const sectorName = (s) => { const k = lc(s).trim(); return SECTOR_ALIAS[k] || SECTORS.find((x) => lc(x) === k) || null; };
@@ -147,10 +148,12 @@
       const r = find(h);
       if (r) return { ...out, industry: r.c.industry, sector: r.c.sector || null, slug: r.c.slug, via: r.via, top50: true, rank: r.c.rank ?? null, run_symbol: r.c.symbol };
       const e = eodBy.get(tick(h.ticker)) || (h.industry ? h : null);
-      const ei = e?.industry ? toFmpIndustry(e.industry) : null;
-      if (ei) return { ...out, industry: ei, sector: e.sector || null, via: ei === e.industry ? "EODHD" : `EODHD (${e.industry})` };
+      const ei0 = e?.industry ? toFmpIndustry(e.industry) : null, eh = ei0 ? UNI()?.home(ei0, h.ticker) : null, ei = eh?.from ? eh.industry : ei0;
+      if (ei) return { ...out, industry: ei, sector: (eh?.from && eh.sector) || e.sector || null, via: ei === e.industry ? "EODHD" : `EODHD (${e.industry})` };
       const p = profiles[tick(h.ticker)];
-      if (p?.industry) return { ...out, industry: p.industry, sector: sectorName(p.sector) || p.sector || null, via: "FMP profile" };
+      // A folded FMP label (Universe.FOLD) reads as the industry the company was moved to.
+      const ph = p?.industry ? UNI()?.home(p.industry, h.ticker) : null;
+      if (p?.industry) return { ...out, industry: ph?.from ? ph.industry : p.industry, sector: (ph?.from && ph.sector) || sectorName(p.sector) || p.sector || null, via: ph?.from ? `FMP profile (${p.industry})` : "FMP profile" };
       return out;
     });
   }

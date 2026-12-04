@@ -1974,6 +1974,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const job = (async () => {
       try {
         const rows = await fmp("search", Universe.sectorQuery(sector));
+        // Companies FMP files under a folded label in another sector that belong here (Lionsgate -> Entertainment).
+        for (const q of Universe.extraQueries(sector)) { const r = await optional(() => fmp("search", q), []); if (Array.isArray(r)) rows.push(...r); }
         S.sectorPull[sector] = { rows, at: Date.now(), loading: null, error: null };
         return organizePull(sector);
       } catch (e) { S.sectorPull[sector] = { ...(S.sectorPull[sector] || {}), loading: null, error: errText(e) }; throw e; }
@@ -1983,6 +1985,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   }
   /** Which sector an industry belongs to: from a sector already opened, else one screener row. */
   async function sectorFor(name) {
+    if (Universe.folded(name)) name = Universe.home(name).industry;
     if (S.sectorOf[name]) return S.sectorOf[name];
     const saved = S.industries[slug(name)]?.sector; if (saved) return (S.sectorOf[name] = saved);
     const rows = await fmp("search", { endpoint: "search-company-screener", industry: name, exchange: "NASDAQ,NYSE,AMEX", isEtf: false, isFund: false, isActivelyTrading: true, limit: 1 });
@@ -2328,6 +2331,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       // The sector pull failed (e.g. too large a response): same rules, applied to this industry's own pull.
       fallback = true;
       const rows = await fmp("search", { ...Universe.sectorQuery(sector), industry: name });
+      for (const q of Universe.extraQueries(sector)) { const r = await optional(() => fmp("search", q), []); if (Array.isArray(r)) rows.push(...r); }
       org = Universe.organize(rows, { topN: CFG.topN, minCompanies: CFG.minCompanies, usOnly: usOnly(), sector });
     }
     const bucket = org.industries.find((x) => x.industry === name);
@@ -3232,7 +3236,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return into;
   }
   const secKey = (sector, part) => `sector:${slug(sector)}${part ? ":" + part : ""}`;
-  const secGet = (sector, part = "") => idbGet(secKey(sector, part));
+  // Older runs saved FMP's folded labels as industries of their own; the sector record leaves them out (Universe.FOLD).
+  const secGet = (sector, part = "") => idbGet(secKey(sector, part)).then((r) => (part ? r : Universe.dropFolded(r)));
   const secPut = (sector, part, v) => idbPut(secKey(sector, part), jsonSafe(v));
   const STORE_CHUNK = 250;
   async function saveRec(sr) {
@@ -4963,6 +4968,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   /** The only way an industry gets analyzed: the viewer clicks it. Choosing another industry clears the previous one. */
   async function choose(name) {
     if (busy()) return;
+    if (Universe.folded(name)) name = Universe.home(name).industry;
     if (_saveName) await flush();
     if (S.selected && S.selected !== name) forget(S.selected);
     S.selected = name; S.pickerOpen = false; S.filter = ""; S.notices = []; S.agentError = null; S.restored = null;
@@ -6605,7 +6611,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
    */
   async function coIndex({ force = false } = {}) {
     if (S.coIdx && !force) return S.coIdx;
-    const saved = (await idbGet("index")) || [];
+    const saved = ((await idbGet("index")) || []).filter((x) => !Universe.folded(x.name));
     const prev = (await idbGet("coIndex")) || { runs: {}, cos: {} };
     const runs = {}, cos = {};
     for (const x of saved) {
@@ -6775,7 +6781,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
         if (!S.mcp) throw new Error("open this page in Claude to look up a company that isn't in a saved industry");
         prof = (await optional(() => fmp("company", { endpoint: "profile-symbol", symbol: sym }), []))?.[0];
         if (!prof) throw new Error(`FMP doesn't recognize ${sym}`);
-        industry = prof.industry;
+        industry = Universe.home(prof.industry, sym).industry;
       }
       co.industry = industry;
       const rec = industry ? await runGet(slug(industry)).catch(() => null) : null;
@@ -10279,7 +10285,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
 
   /** A stock, read without writing: its industry run, numbers, written analysis and calls. */
   async function cmpStock(sym, ci, info, step) {
-    const hit = ci.cos[sym]; let industry = hit?.industry || info?.industry || "";
+    const hit = ci.cos[sym]; let industry = hit?.industry || (info?.industry ? Universe.home(info.industry, sym).industry : "");
     const co = { sym, idx: {}, data: null, run: null, row: null };
     step("its industry report");
     const rec = industry ? await runGet(slug(industry)).catch(() => null) : null;
@@ -13141,7 +13147,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     renderPicker();
     try {
       const rows = await fmp("directory", { endpoint: "available-industries" });
-      INDUSTRIES = [...new Set(rows.map((r) => String(r?.industry || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      INDUSTRIES = [...new Set(rows.map((r) => String(r?.industry || "").trim()).filter((n) => n && !Universe.folded(n)))].sort((a, b) => a.localeCompare(b));
       S.industriesError = INDUSTRIES.length ? null : "FMP returned an empty industry list. Reload the page to try again.";
     } catch (e) { S.industriesError = errText(e); }
     renderPicker();
@@ -13161,7 +13167,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   })();
   // Reopen the run this browser was last on, exactly as it was saved.
   const restored = (async () => {
-    S.saved = (await idbGet("index")) || [];
+    S.saved = ((await idbGet("index")) || []).filter((x) => !Universe.folded(x.name));
     S.copyAt = (await idbGet("copyAt").catch(() => null)) || {};
     for (const x of S.saved) S.savedAt[x.slug] = x.saved_at;
     // Clear the false "macro" gap older sector runs saved (their macro report is there), so they don't read as unfinished.

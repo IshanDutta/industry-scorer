@@ -47,3 +47,39 @@ assert(out.dropped.symbol >= 2 && out.dropped["no industry"] === 1 && out.droppe
 const out3 = U.organize(rows, { topN: 50, usOnly: true });
 assert(!out3.industries.find((x) => x.industry === "Asset Management").all.some((x) => x.country !== "US"));
 console.log("universe tests passed");
+
+// Folds: a folded label's companies join their real industry, across sectors when needed.
+{
+  const U = require("./universe.js");
+  const row = (symbol, companyName, industry, sector, marketCap) => ({ symbol, companyName, industry, sector, marketCap, exchangeShortName: "NYSE", country: "US" });
+  const tech = [row("AAPL", "Apple Inc.", "Consumer Electronics", "Technology", 3e12), row("LION", "Lionsgate Studios Corp.", "Media & Entertainment", "Technology", 4e9)];
+  const comm = [row("NFLX", "Netflix, Inc.", "Entertainment", "Communication Services", 2.4e11), row("SKYD", "Skydance Corporation", "Entertainment", "Communication Services", 7e9)];
+  const t = U.organize(tech, { minCompanies: 1, sector: "Technology" });
+  assert.deepStrictEqual(t.industries.map((x) => x.industry), ["Consumer Electronics"], "Media & Entertainment is no longer a Technology industry");
+  assert.strictEqual(t.dropped["in another sector's industry"], 1);
+  const q = U.extraQueries("Communication Services");
+  assert.ok(q.some((x) => x.industry === "Media & Entertainment" && x.sector === "Technology"), "Communication Services also pulls Media & Entertainment");
+  assert.ok(!U.extraQueries("Technology").some((x) => x.industry === "Media & Entertainment"));
+  const c = U.organize([...comm, ...tech.filter((r) => r.industry === "Media & Entertainment")], { minCompanies: 1, sector: "Communication Services" });
+  const ent = c.industries.find((x) => x.industry === "Entertainment");
+  assert.deepStrictEqual(ent.all.map((x) => x.symbol), ["NFLX", "SKYD", "LION"], "Lionsgate joins Netflix and Skydance in Entertainment");
+  assert.strictEqual(ent.all[2].listed_industry, "Media & Entertainment");
+  assert.strictEqual(ent.all[2].sector, "Communication Services");
+  // A company listed under both labels is counted once.
+  const c2 = U.organize([...comm, row("NFLX", "Netflix, Inc.", "Media & Entertainment", "Technology", 2.4e11)], { minCompanies: 1, sector: "Communication Services" });
+  assert.strictEqual(c2.industries[0].count, 2);
+  // Same-sector folds and one company sent elsewhere.
+  assert.deepStrictEqual(U.home("Banks", "ITUB"), { industry: "Banks - Regional", sector: "Financial Services", from: "Banks" });
+  assert.deepStrictEqual(U.home("Business Equipment & Supplies", "XRX"), { industry: "Computer Hardware", sector: "Technology", from: "Business Equipment & Supplies" });
+  assert.deepStrictEqual(U.home("Business Equipment & Supplies", "ACCO"), { industry: "Specialty Business Services", sector: "Industrials", from: "Business Equipment & Supplies" });
+  assert.deepStrictEqual(U.home("Semiconductors", "NVDA"), { industry: "Semiconductors", sector: null, from: null });
+  assert.ok(U.extraQueries("Technology").some((x) => x.industry === "Business Equipment & Supplies"), "Technology pulls Xerox's label");
+  const fin = U.organize([row("ITUB", "Itau Unibanco", "Banks", "Financial Services", 7.6e10), row("BBD", "Banco Bradesco", "Banks - Regional", "Financial Services", 3e10)], { minCompanies: 1, sector: "Financial Services" });
+  assert.deepStrictEqual(fin.industries.map((x) => [x.industry, x.count]), [["Banks - Regional", 2]]);
+  // Saved sector records lose the folded industries.
+  const rec = U.dropFolded({ names: ["Semiconductors", "Media & Entertainment"], done: { H: ["Media & Entertainment", "Semiconductors"], n: 3 }, rows: { "Media & Entertainment": {}, Semiconductors: {} } });
+  assert.deepStrictEqual(rec.names, ["Semiconductors"]); assert.deepStrictEqual(rec.done.H, ["Semiconductors"]); assert.deepStrictEqual(Object.keys(rec.rows), ["Semiconductors"]); assert.strictEqual(rec.done.n, 3);
+  // Every fold points at a real target and a known sector.
+  for (const [k, f] of Object.entries(U.FOLD)) { assert.ok(U.SECTORS.includes(f.in), k); assert.ok(!f.sector || U.SECTORS.includes(f.sector), k); assert.ok(!U.FOLD[f.to], `${k} folds into another folded label`); }
+  console.log("fold tests passed");
+}
