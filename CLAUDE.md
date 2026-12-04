@@ -89,6 +89,14 @@ with `sector` and `industries` set (run name "Update <industry>"; `JOB_ASKED=1`,
 full update and fresh calls whatever the day brought, with no monthly cap), then packs that industry's records
 (`runner/pack-industry.mjs`) into `pfparts`. The page brings them in (`indWatch`, `indApply`, `importRecords`).
 
+Each sector (the sector box in the picker) has **Update all N industries on GitHub** and **Pull from GitHub**
+(`secGithubRow`). Update asks to confirm with the cost (about $2.75 an industry), writes `pfjobs/sc-<sector>`
+(kind "sector", industries "*") and fires the same task, which runs `daily-update.yml` with `industries=*` (run name
+"Update all of <sector>": every industry gets the asked, full update; the stop is $3 an industry plus $1; 1-5 hours, and a
+run that reaches the time limit keeps what it finished). The task doesn't wait or copy anything: on FETCH it marks the
+request done when the run succeeded, and the page (`secWatch`) then runs Update everything from GitHub once
+(`secPullSoon`; remembered in localStorage so it isn't repeated). Pull is that copy and import alone.
+
 ## Folded industries
 
 A few FMP industry labels hold only a handful of companies that plainly belong in a bigger industry (FMP files
@@ -100,7 +108,9 @@ FMP's taxonomy leaves another stray; keep real small industries (Aluminum, Depar
 
 ## Update everything from GitHub
 
-The button fires the `SYNC_TRIGGER` task (prompt in `runner/update-task.md`; the live task needs the same prompt). It
+There is no button for it any more: opening a sector brings it in (`sectorAutoPull`: the copy the page already carries
+comes in now, and when the last copy is over 30 minutes old the copy task runs and the changed sectors come in by
+themselves); a sector's Pull button and a finished sector Update run it too. The copy fires the `SYNC_TRIGGER` task (prompt in `runner/update-task.md`; the live task needs the same prompt). It
 only copies what GitHub already has (changed sectors, portfolio results, the screener file) into the page: it never
 starts a GitHub run (the owner wants it that way). The task writes its phase (`copying`, `done`) to `sync/github`; the
 page's bar (`syncProgress`) moves by time.
