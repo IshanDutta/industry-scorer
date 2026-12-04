@@ -80,6 +80,15 @@ Data:
 - Until the page has that, it builds the list live from FMP for the types picked and fills in risk, fund facts and valuation for the rows on screen (kept in IndexedDB for 30 days).
 - Fund category and style are our own grouping (Kwanti uses Morningstar's). Turnover, tax drag and bond duration and quality aren't available from FMP.
 
+## Industry updates: only when asked
+
+Nothing updates industries on a schedule (the daily update, the market alarm and the weekly sector run have no cron;
+they still run by hand). Each industry's page has an **Update** button (`indUpdate`): it writes `pfjobs/in-<industry>`
+and fires the same task as Compare (`PF_TRIGGER`, prompt in `runner/portfolio-task.md`), which runs `daily-update.yml`
+with `sector` and `industries` set (run name "Update <industry>"; `JOB_ASKED=1`, so the industry gets the lead model's
+full update and fresh calls whatever the day brought, with no monthly cap), then packs that industry's records
+(`runner/pack-industry.mjs`) into `pfparts`. The page brings them in (`indWatch`, `indApply`, `importRecords`).
+
 ## Update everything from GitHub
 
 The button fires the `SYNC_TRIGGER` task (prompt in `runner/update-task.md`; the live task needs the same prompt). It

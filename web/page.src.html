@@ -3354,8 +3354,11 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return { spy1d, vix1d };
   }
 
-  async function runDaily(sector, { names = null, concurrency = 4, backfill = false, refresh = false } = {}) {
+  async function runDaily(sector, { names = null, concurrency = 4, backfill = false, refresh = false, asked = false } = {}) {
     if (busy() || !S.mcp || !S.sample) return;
+    // asked: someone pressed Update on these industries, so each gets the lead model's full update and fresh calls,
+    // whatever the day brought.
+    asked = !!(asked && names?.length && !backfill && !refresh);
     const dr = S.dailyRun = { sector, phase: "data", label: "Starting the daily update", done: [], quiet: [], revised: [], failed: [], sections: [], sectionsFailed: [], held: [], calls: 0, of: 0, working: new Set() };
     try {
       const rec = await secGet(sector);
@@ -3420,7 +3423,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           const cands = backfill || refresh ? [] : Daily.pickSections(tri, x, { pending: res.daily_pending || [], drift }, today());
           const kpiRedo = !backfill && !refresh && kpiCut(rep(name, "kpi")?.result), chainRedo = !backfill && !refresh && chainBroken(rep(name, "chain")?.result);
           const l0 = res.outlook, lAge = l0?.date ? (Date.parse(today()) - Date.parse(l0.date)) / 864e5 : Infinity;
-          const st = backfill ? 2 : Daily.strength(x, tri, shock);
+          const st = backfill || asked ? 2 : Daily.strength(x, tri, shock);
           day[name] = { x, tri, cands, drift, runAt: ag.run_at || "", bodies: bodies.length, strength: st, score: (isNum(x.z) ? Math.abs(x.z) * 10 : 0) + x.triggers.length + (tri?.material ? 5 : 0),
             leanDue: !l0 || l0.provisional || lAge >= 7, kpiRedo, chainRedo, calls0: Object.fromEntries(Object.entries(res.horizons || {}).map(([h, hv]) => [h, hv?.call])) };
           await doFlush(name);
@@ -3533,7 +3536,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
             // or rethought today, or it's a week old, provisional or missing.
             const callMoved = Object.entries(r3?.horizons || {}).some(([h, hv]) => v.calls0?.[h] && hv?.call && hv.call !== v.calls0[h]);
             const moved = !!whole || callMoved || r3?.rethink?.date === today();
-            if (r3 && (!l0 || l0.provisional || age >= 7 || (moved && age >= 1))) {
+            if (r3 && (asked || !l0 || l0.provisional || age >= 7 || (moved && age >= 1))) {
               const l = await runLean(name, { call: (p) => call(p, "complex", `The outlook: ${name}`) }).catch((e) => { if (FATAL.has(e?.code) || STOP_CODES.has(e?.code)) throw e; return null; });
               if (l) { dr.leans = (dr.leans || 0) + 1; if (Outlook.flipped(l0, l)) (dr.flips ||= []).push(`${name}: 12M ${l0.calls['12M'].call} to ${l.calls['12M'].call}`); } } }
           try { (dr.rows ||= {})[name] = overviewFor(name); } catch {}
@@ -4931,6 +4934,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     S.sort = { key: "rank", dir: 1 };
     window.scrollTo({ top: 0, behavior: "auto" });
     // A run saved in this browser opens as it was; "Resume" finishes it, "Run again" rebuilds it.
+    indWatch(name);
     if (await restore(name)) { renderAll(); return; }
     renderAll();
     if (S.ready && S.mcp) analyze(name);
@@ -5348,8 +5352,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       <section class="hero">
         <div class="hero-row"><div style="display:grid;gap:4px"><span class="eyebrow">Industry analysis</span><h1>${esc(d.name)}</h1>
           <span class="small muted">${d.universe ? `${esc(d.sector)} sector${d.universe.rank ? ` · #${d.universe.rank} of ${d.universe.of} industries by total market cap` : ""} · ${d.universe.companies === 1 ? "its only company" : `top ${s.n_constituents} of ${d.universe.companies} companies`} (industry total ${cap(d.universe.total_market_cap)}) · ` : ""}${s.n_constituents === 1 ? "1 company" : `${s.n_constituents} companies`} · ${cap(s.total_market_cap)} total market cap · largest is ${esc(s.largest_company)} at ${pct(s.top1_weight, false, 0)} · prices as of ${esc(fmtDate(d.as_of))} · generated ${esc(ago(d.updated_at))}${S.storeError ? ` · couldn't save in this browser${S.storeErrorMsg ? ` (${esc(S.storeErrorMsg.slice(0, 80))})` : ""}` : S.savedAt[slug(d.name)] ? " · saved in this browser" : ""}${d.us_only ? " · US-headquartered only" : ""}</span>${freshLine(d.name, d.sector)}</div>
-          <div class="actions">${S.sectorRec[d.sector]?.rows?.[d.name] ? `<button data-sector-view="${esc(d.sector)}" ${busy() ? "disabled" : ""}>← ${esc(d.sector)} overview</button>` : ""}<button id="run-full" title="Fetches and writes everything again from scratch, replacing the saved copy" ${canRun ? "" : "disabled"}>Run again</button></div></div>
-        ${notices}${restoredBlock(d)}${progressBlock()}
+          <div class="actions">${indUpdateBtn(d)}${S.sectorRec[d.sector]?.rows?.[d.name] ? `<button data-sector-view="${esc(d.sector)}" ${busy() ? "disabled" : ""}>← ${esc(d.sector)} overview</button>` : ""}<button id="run-full" title="Fetches and writes everything again from scratch, replacing the saved copy" ${canRun ? "" : "disabled"}>Run again</button></div></div>
+        ${notices}${indUpdateNotice(d)}${restoredBlock(d)}${progressBlock()}
         ${s.notes ? `<div class="notice info">${esc(s.notes)}</div>` : ""}
         ${s.warnings ? `<div class="notice warn">${esc(s.warnings)}</div>` : ""}
       </section>
@@ -9757,6 +9761,69 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return JSON.parse(bytes[0] === 0x1f && bytes[1] === 0x8b ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text() : new TextDecoder().decode(bytes));
   }
 
+  // ============================================================= One industry's update, on GitHub
+  /**
+   * Industries are updated only when asked (nothing runs on a schedule): the Update button on an industry's page puts
+   * a request in the page's database (pfjobs/in-<industry>) and fires the same Claude task as a portfolio, which starts
+   * the "Daily update" workflow for that one industry (the lead model's full update and fresh 1M-12M calls), waits for
+   * it, and copies the industry's updated records (its run, its calls, its sector's record) into the page's database.
+   * The page watches the request and, when it's done, saves the records here and shows the updated industry.
+   */
+  const fileSlug = (x) => String(x).toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const indJobId = (name) => "in-" + fileSlug(name).slice(0, 61);
+  const indJob = (name) => { const x = S.ghJobs?.[indJobId(name)], age = Date.now() - Date.parse(x?.started_at || x?.requested_at || 0);
+    return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 4 * 3600000)) ? x : null; };
+  async function indUpdate(name) {
+    const d = S.industries[slug(name)] || {}, sector = d.sector || S.restored?.sector || S.agents[slug(name)]?.sector || null;
+    if (!sector) { S.notices = [{ kind: "err", text: `Couldn't tell which sector ${name} is in, so it can't be updated on GitHub yet.` }]; renderAll(); return; }
+    if (indJob(name)) return;
+    if (!(await ghCan())) { S.notices = [{ kind: "err", text: "Updating on GitHub needs this page open in Claude, with Claude Code Remote allowed for it." }]; renderAll(); return; }
+    const db = await outlookDb(), id = indJobId(name), at = new Date().toISOString();
+    const req = { id, kind: "industry", industry: name, sector, file: `runs/${fileSlug(sector)}.json.gz`, requested_at: at };
+    const doc = { state: "queued", kind: "industry", industry: name, sector, request: JSON.stringify(req), requested_at: at, started_at: null, done_at: null, result: null, path: null, run_url: null };
+    (S.ghJobs ||= {})[id] = doc; renderAll();
+    try { await db.doc("pfjobs/" + id).set(doc); indWatch(name); ghTimer();
+      await S.mcp.callTool(PF_SERVER, "fire_trigger", { trigger_id: PF_TRIGGER, text: "ANALYZE " + id }, { cache: false }); }
+    catch (e) { const c = e?.code, why = c === "not_granted" || c === "declined" ? "this page isn't allowed to use Claude Code Remote: allow it when asked, then press Update again" : e?.message || c || String(e);
+      S.ghJobs[id] = { ...doc, state: "failed", result: `Couldn't start it on GitHub (${why}).`, done_at: new Date().toISOString() };
+      await db.doc("pfjobs/" + id).set(S.ghJobs[id]).catch(() => {}); }
+    renderAll();
+  }
+  async function indWatch(name) {
+    const id = indJobId(name), db = await outlookDb().catch(() => null); if (!db || JOB || (S.ghWatched ||= {})[id]) return; S.ghWatched[id] = true;
+    if (!S.indTimer) S.indTimer = setInterval(() => { if (S.selected && indJob(S.selected)) renderReport(); }, 60000);
+    try { db.doc("pfjobs/" + id).onSnapshot(async (snap) => { const x = snap.exists ? snap.data() : null; const was = S.ghJobs?.[id]?.state; (S.ghJobs ||= {})[id] = x;
+      if (x?.state === "running") ghTimer();
+      if (x?.state === "done" && x.path && (S.ghApplied ||= {})[id] !== x.path + "@" + x.done_at) await indApply(name, x);
+      if (S.selected === name && (x?.state !== was || x?.state === "failed")) renderReport(); }, () => {}); } catch {}
+  }
+  async function indApply(name, x) {
+    const id = indJobId(name); S.ghApplied[id] = x.path + "@" + x.done_at;
+    try {
+      const res = await jobRead(x, id); if (!res?.records?.["run:" + slug(name)] && !res?.records?.["run:" + fileSlug(name)]) throw new Error("the result is for another industry");
+      const have = await idbGet("run:" + slug(name)).catch(() => null), got = res.records["run:" + slug(name)] || res.records["run:" + fileSlug(name)];
+      if (have?.saved_at && got?.saved_at && have.saved_at > got.saved_at) return; // what's here is newer
+      if (S.selected === name && busy()) return; // never under a run in progress
+      if (_saveName) await flush();
+      await importRecords({ format: "industry-scorer/results", ...res });
+      if (res.sector) S.sectorRec[res.sector] = (await secGet(res.sector).catch(() => null)) || S.sectorRec[res.sector];
+      if (S.selected === name) { forget(name); await restore(name); S.notices = [{ kind: "info", text: `${name} was updated on GitHub (${fmtDate(x.done_at)}) and saved here.` }]; renderAll(); }
+    } catch (e) { (S.ghJobs ||= {})[id] = { ...x, state: "failed", result: "GitHub's result couldn't be read: " + (e?.message || e) }; if (S.selected === name) renderReport(); }
+  }
+  function indUpdateBtn(d) {
+    if (JOB || !PF_TRIGGER) return "";
+    const x = indJob(d.name);
+    return `<button class="primary" data-ind-update="${esc(d.name)}" ${x || busy() || !S.mcp ? "disabled" : ""} title="Brings ${esc(d.name)} up to date on GitHub: fresh data, the lead strategist's full update of the analysis and new 1M-12M calls (usually 20-40 minutes, about $0.20-2 on your API key). Nothing updates on a schedule any more.">${x ? "Updating on GitHub…" : "⟳ Update"}</button>`;
+  }
+  function indUpdateNotice(d) {
+    const x = S.ghJobs?.[indJobId(d.name)]; if (!x) return "";
+    const run = x.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>.` : "";
+    if (indJob(d.name)) { const m = Math.max(0, Math.round((Date.now() - Date.parse(x.started_at || x.requested_at)) / 60000));
+      return `<div class="notice info"><span><b>Updating ${esc(d.name)} on GitHub</b>: ${x.state === "queued" ? "starting the run" : `running, ${m} min so far`} (usually 20-40 minutes). The update appears here by itself when it's done, even if you leave this page.${run}</span></div>`; }
+    if (x.state === "failed" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) return `<div class="notice err"><span><b>The last update didn't finish:</b> ${esc(String(x.result || "no reason given").replace(/\.$/, ""))}.${run} Press Update to try again.</span></div>`;
+    return "";
+  }
+
   // ============================================================= One company's or one fund's analysis, on GitHub
   /**
    * The Companies and Funds tabs write their analysis on GitHub when they can: the same request document (pfjobs/<id>,
@@ -12960,6 +13027,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (t.dataset.sectorRun) { if (S.sectorRec[t.dataset.sectorRun]?.finished_at && !confirm(`Analyze every ${t.dataset.sectorRun} industry again from scratch? The saved overview and runs are replaced as it goes.`)) return; runSector(t.dataset.sectorRun); return; }
     if (t.dataset.pullSector) { pullFromGithub(t.dataset.pullSector); return; }
     if (t.dataset.pullAll) { updateFromGithub(); return; }
+    if (t.dataset.indUpdate) { indUpdate(t.dataset.indUpdate); return; }
     if (t.dataset.sectorAdd) { runSector(t.dataset.sectorAdd, { addNew: true }); return; }
     if (t.dataset.sectorFresh) { if (!confirm(`Start the ${t.dataset.sectorFresh} run over from scratch? Saved progress for this sector run is discarded (finished industries stay saved until they're redone).`)) return; runSector(t.dataset.sectorFresh, { fresh: true }); return; }
     if (t.dataset.sectorView) { if (busy() && S.sectorRun?.sector !== t.dataset.sectorView) return; (async () => { if (_saveName) await flush(); if (S.selected) forget(S.selected); S.selected = null; S.sectorView = t.dataset.sectorView; if (!(S.sectorView in S.sectorRec)) S.sectorRec[S.sectorView] = (await secGet(S.sectorView).catch(() => null)) || null; S.pickerOpen = false; window.scrollTo({ top: 0, behavior: "auto" }); renderAll(); })(); return; }
