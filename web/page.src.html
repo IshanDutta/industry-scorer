@@ -1937,6 +1937,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const doc = jsonSafe({ as_of: asOf, spy, rf: rf.map(({ date, y }) => ({ date, y })), returns, rf_latest: last ? last.y : 0.04, y10_latest: last?.y10 ?? null, factors, erp,
       rf_source: rf.length ? "3-month Treasury" : "4% fallback", updated_at: new Date().toISOString() });
     S.bench = doc;
+    idbPut("bench:latest", doc).catch(() => {});
     return doc;
   }
 
@@ -4751,6 +4752,20 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   }
   const PART_LABEL = { chain: "customers and suppliers", calls: "earnings-call changes", data: "market data", research: "research", kpi: "industry KPIs", world: "world events", trade: "trade relations", reg: "regulation", macro: "macro", rulebooks: "rule books", regverdict: "regulatory verdict", lead: "lead strategist" };
 
+  /**
+   * The benchmark (SPY prices and returns, the 3-month T-bill and 10-year Treasury, and the oil, dollar and credit
+   * series the macro sensitivities use) is the same for every industry. Saves made by passes that never fetched it
+   * (repairs, rule books, Times like this) used to write it as empty and wipe it from the run, which left the SPY strip,
+   * the charts, alpha and the sensitivities blank. Now every save keeps one: the run's own, else its sector's shared
+   * copy (saved with the sector, so it travels with GitHub's exports), else the newest this browser or job has.
+   */
+  const hasBench = (b) => !!(b?.spy?.dates?.length > 200);
+  async function benchFor(sector) {
+    if (hasBench(S.bench)) return S.bench;
+    const sb = sector ? await secGet(sector, "bench").catch(() => null) : null; if (hasBench(sb)) return sb;
+    const lb = await idbGet("bench:latest").catch(() => null); if (hasBench(lb)) return lb;
+    return null;
+  }
   function snapshot(name) {
     const sl = slug(name), pick = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => k.startsWith(sl + "--")));
     return jsonSafe({ v: 1, name, saved_at: new Date().toISOString(), running: !!(S.run && S.run.name === name && !S.sectorRun), missing: missingParts(name), usOnly: S.usOnly,
@@ -4777,6 +4792,18 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (!S.industries[slug(name)]?.summary) return;
     try {
       const snap = snapshot(name);
+      if (!hasBench(snap.bench) || !snap.world?.items) {
+        const prev = await idbGet("run:" + slug(name)).catch(() => null), sec = S.industries[slug(name)]?.sector;
+        if (!snap.world?.items && prev?.world?.items) snap.world = prev.world;
+        if (!hasBench(snap.bench)) {
+          let b = hasBench(prev?.bench) ? prev.bench : await benchFor(sec);
+          // A GitHub job with no benchmark anywhere fetches it once (a handful of FMP calls) rather than save without one.
+          if (!b && JOB && S.mcp) b = await (S._benchP ||= refreshBenchmark().catch(() => null));
+          if (hasBench(b)) snap.bench = b;
+        }
+      }
+      // The sector's shared copy, saved once per job, so every industry GitHub exports for it can fall back on it.
+      if (JOB && hasBench(snap.bench)) { const sec = S.industries[slug(name)]?.sector; if (sec && !(S._benchSaved ||= {})[sec]) { S._benchSaved[sec] = true; await secPut(sec, "bench", snap.bench).catch(() => {}); } }
       const ok = await idbPut("run:" + slug(name), snap);
       if (!ok) { S.storeError = true; return; }
       S.storeError = false;
@@ -4817,6 +4844,10 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   async function researchOk(v) {
     return !!v?.research && (!!v.world?.items || !!(await sectorWire(v.name, v.industry?.sector)));
   }
+  /** No benchmark saved anywhere in this browser yet: fetch it once in the background, then redraw. */
+  function benchLive() {
+    if (S._benchLive) return; S._benchLive = refreshBenchmark().then(() => { if (S.selected) renderReport(); }).catch(() => {}).finally(() => { S._benchLive = null; });
+  }
   /** Put a saved run back on screen (no new calls). Returns true if one was found. */
   async function restore(name) {
     const snap = await runGet(slug(name));
@@ -4825,7 +4856,9 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     S.industries[sl] = snap.industry; if (snap.research) S.research[sl] = snap.research; if (snap.tx) S.tx[sl] = snap.tx; if (snap.agent) S.agents[sl] = snap.agent;
     Object.assign(S.reports, snap.reports || {}); Object.assign(S.regbooks, snap.regbooks || {});
     S.teamErrors[sl] = snap.teamErrors || {}; S.regFail[sl] = snap.regFail || {};
-    S.macro = snap.macro; S.macroBy[sl] = snap.macro; S.macroCat = snap.macroCat; S.world = snap.world; S.bench = snap.bench; S.usOnly = !!snap.usOnly;
+    S.macro = snap.macro; S.macroBy[sl] = snap.macro; S.macroCat = snap.macroCat; S.world = snap.world; S.usOnly = !!snap.usOnly;
+    if (hasBench(snap.bench)) S.bench = snap.bench; else { const b = await benchFor(snap.industry.sector); if (b) S.bench = b;
+      if (!JOB && S.mcp && (!b || Date.now() - Date.parse(b.updated_at || 0) > 2 * 864e5)) benchLive(); }
     if (!S.world?.items) { const w = await sectorWire(name, snap.industry.sector); if (w) { S.world = w.world; if (!S.macroCat) S.macroCat = w.macroCat; } }
     idbGet("calls:" + sl).then((log) => { if (log) { S.track[sl] = log; renderReport(); } }).catch(() => {});
     const sec = snap.industry.sector; if (sec && !(sec in S.sectorRec)) secGet(sec).then((r) => { S.sectorRec[sec] = r || null; renderReport(); }).catch(() => {});
@@ -6745,7 +6778,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       co.industry = industry;
       const rec = industry ? await runGet(slug(industry)).catch(() => null) : null;
       if (S.co !== co) return;
-      if (rec?.industry?.summary) { co.run = coRun(rec); co.row = co.run.industry.constituents.find((c) => c.symbol === sym) || null;
+      if (rec?.industry?.summary) { co.run = coRun(rec); if (!hasBench(co.run.bench)) co.run.bench = (await benchFor(co.run.industry?.sector)) || co.run.bench; co.row = co.run.industry.constituents.find((c) => c.symbol === sym) || null;
         }
       co.stage = co.run ? "data" : "noindustry"; renderCompany();
       if (!S.mcp) { co.stage = co.run ? "ready" : "noindustry"; renderCompany(); return; }
@@ -10248,7 +10281,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const co = { sym, idx: {}, data: null, run: null, row: null };
     step("its industry report");
     const rec = industry ? await runGet(slug(industry)).catch(() => null) : null;
-    if (rec?.industry?.summary) { co.run = coRun(rec); co.row = co.run.industry.constituents.find((c) => c.symbol === sym) || null; }
+    if (rec?.industry?.summary) { co.run = coRun(rec); if (!hasBench(co.run.bench)) co.run.bench = (await benchFor(co.run.industry?.sector)) || co.run.bench; co.row = co.run.industry.constituents.find((c) => c.symbol === sym) || null; }
     step("its numbers (FMP)");
     const from5 = Horizon.addDays(today(), -1900), etfSym = Universe.ETF[co.run?.industry?.sector || hit?.sector || info?.sector] || null;
     const [f, spy, etf] = await Promise.all([coFetch(sym, co.run), trackSeries("SPY", "2007-01-02").catch(() => null), etfSym ? trackSeries(etfSym, from5).catch(() => null) : null]);
