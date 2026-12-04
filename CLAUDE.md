@@ -108,7 +108,7 @@ FMP's taxonomy leaves another stray; keep real small industries (Aluminum, Depar
 
 ## Update everything from GitHub
 
-There is no button for it any more: opening a sector brings it in (`sectorAutoPull`: the copy the page already carries
+It runs every 3 hours on its own (the task's schedule), and there is no button for it any more: opening a sector brings it in (`sectorAutoPull`: the copy the page already carries
 comes in now, and when the last copy is over 30 minutes old the copy task runs and the changed sectors come in by
 themselves); a sector's Pull button and a finished sector Update run it too. The copy fires the `SYNC_TRIGGER` task (prompt in `runner/update-task.md`; the live task needs the same prompt). It
 only copies what GitHub already has (changed sectors, portfolio results, the screener file) into the page: it never
