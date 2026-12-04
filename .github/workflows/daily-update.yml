@@ -168,7 +168,9 @@ jobs:
           CLAUDE_MODEL_DEFAULT: ${{ vars.CLAUDE_MODEL_DAILY || 'claude-sonnet-5-5' }}
           # Bringing the whole analysis up to date, and rewriting it from scratch: the best model, where it matters most.
           CLAUDE_MODEL_LEAD: ${{ vars.CLAUDE_MODEL_DAILY_LEAD || 'claude-opus-5-5' }}
-          JOB_MONTH_BUDGET: ${{ (inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh || inputs.industries) && '' || matrix.budget }}
+          # No monthly cap for the passes and for industries named by hand. (Written as "not X and budget or empty": in
+          # GitHub's expressions an empty string counts as false, so "X and empty or budget" always gave the budget.)
+          JOB_MONTH_BUDGET: ${{ !(inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh || inputs.industries) && matrix.budget || '' }}
           JOB_SHOCK: ${{ inputs.shock }}
           JOB_BACKFILL: ${{ inputs.backfill && '1' || '' }}
           JOB_LEAN: ${{ (inputs.lean || inputs.lean_missing) && '1' || '' }}
