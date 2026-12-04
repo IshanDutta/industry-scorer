@@ -22,7 +22,7 @@
 # Sectors run side by side (DAILY_PARALLEL at once, default 4, started a minute apart so data pulls don't all hit
 # FMP together); inside each sector, several industries are refreshed at once.
 name: Daily update
-run-name: ${{ inputs.repair && inputs.refresh && 'Rule books checked again, replaced and added to' || inputs.repair && 'Repair (every missing or cut-short part)' || inputs.refresh && 'After the repair, the strategist checks every repaired industry' || inputs.windows && 'Times like this (every industry, every window)' || inputs.lean_missing && 'Calls pass (1M-12M calls for every industry missing them)' || inputs.lean && 'The outlook (every industry, from every component)' || inputs.backfill && 'History pass (Times like this, calls re-graded)' || 'Daily update' }}
+run-name: ${{ inputs.industries && format('Update {0}', inputs.industries) || inputs.repair && inputs.refresh && 'Rule books checked again, replaced and added to' || inputs.repair && 'Repair (every missing or cut-short part)' || inputs.refresh && 'After the repair, the strategist checks every repaired industry' || inputs.windows && 'Times like this (every industry, every window)' || inputs.lean_missing && 'Calls pass (1M-12M calls for every industry missing them)' || inputs.lean && 'The outlook (every industry, from every component)' || inputs.backfill && 'History pass (Times like this, calls re-graded)' || 'Daily update' }}
 
 on:
   workflow_dispatch:
@@ -67,8 +67,7 @@ on:
         description: "The calls pass: the 1M-12M calls (where each industry is going and why) for every industry that doesn't have them yet; industries that have them are left alone (runs even while daily updates are paused)"
         type: boolean
         default: false
-  schedule:
-    - cron: "37 21 * * 1-6" # Monday to Saturday at 21:37 UTC (after the US close; Saturday covers real news events only, Sunday is off)
+  # No schedule: industries are updated only when asked (the Update button on each industry's page, or by hand here).
 
 permissions:
   contents: write # to save the updated sectors in the exports branch
@@ -89,6 +88,7 @@ jobs:
       - id: p
         env:
           ONLY: ${{ inputs.sector }}
+          INDUSTRIES: ${{ inputs.industries }}
           # The most the daily updates may spend on Claude in a month, all sectors together (about $500 a month with
           # GitHub's minutes). Each sector gets its share by number of industries; each day spends its share of what's left.
           MONTH_BUDGET: ${{ vars.DAILY_MONTHLY_BUDGET_USD || '500' }}
@@ -98,7 +98,7 @@ jobs:
         run: |
           # Paused from the runs page ("Daily updates: off", kept in the status branch's control.json): nothing runs
           # except the history pass.
-          if [ "$BACKFILL" != "1" ] && git fetch -q origin status 2>/dev/null && git show FETCH_HEAD:control.json 2>/dev/null | grep -q '"daily_paused": *true'; then
+          if [ "$BACKFILL" != "1" ] && [ -z "$INDUSTRIES" ] && git fetch -q origin status 2>/dev/null && git show FETCH_HEAD:control.json 2>/dev/null | grep -q '"daily_paused": *true'; then
             echo "Daily updates are paused (turn them on from the runs page)." | tee -a "$GITHUB_STEP_SUMMARY"; echo "sectors=[]" >> "$GITHUB_OUTPUT"; exit 0
           fi
           # Every sector in the exports branch with at least one finished industry (a sector still adding industries,
@@ -168,7 +168,7 @@ jobs:
           CLAUDE_MODEL_DEFAULT: ${{ vars.CLAUDE_MODEL_DAILY || 'claude-sonnet-5-5' }}
           # Bringing the whole analysis up to date, and rewriting it from scratch: the best model, where it matters most.
           CLAUDE_MODEL_LEAD: ${{ vars.CLAUDE_MODEL_DAILY_LEAD || 'claude-opus-5-5' }}
-          JOB_MONTH_BUDGET: ${{ (inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh) && '' || matrix.budget }}
+          JOB_MONTH_BUDGET: ${{ (inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh || inputs.industries) && '' || matrix.budget }}
           JOB_SHOCK: ${{ inputs.shock }}
           JOB_BACKFILL: ${{ inputs.backfill && '1' || '' }}
           JOB_LEAN: ${{ (inputs.lean || inputs.lean_missing) && '1' || '' }}
@@ -178,6 +178,8 @@ jobs:
           JOB_REPAIR: ${{ inputs.repair && '1' || '' }}
           JOB_REFRESH: ${{ inputs.refresh && '1' || '' }}
           JOB_DAILY_ONLY: ${{ inputs.industries }}
+          # Industries named by hand (the Update button on an industry's page): each gets the full update and fresh calls.
+          JOB_ASKED: ${{ inputs.industries && !(inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh) && '1' || '' }}
           # Sections rewritten for the news (set the variable to claude-opus-5-5 for full quality, about twice the cost).
           CLAUDE_MODEL_COMPLEX: ${{ vars.CLAUDE_MODEL_DAILY_COMPLEX || 'claude-sonnet-5-5' }}
           CLAUDE_MODE: ${{ inputs.windows && 'direct' || 'batch' }}
