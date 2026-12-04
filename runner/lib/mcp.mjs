@@ -62,8 +62,13 @@ export class McpBridge {
         return { content: result?.content || [], structuredContent: result?.structuredContent, payload: payloadOf(result) };
       } catch (e) {
         if (e?.code === "tool_error") { this.errors++; throw e; }
+        // An HTTP-level failure (the SDK puts the HTTP status in e.code) is the connection, not the tool's answer. The
+        // main one: on a long run the server forgets our session ("Session not found") and every later call fails
+        // until we reconnect.
+        const http = /^(Streamable HTTP|SSE) error/i.test(String(e?.message || "")) || /Session not found/i.test(String(e?.message || ""));
+        if (http && /Session not found|session/i.test(String(e?.message || ""))) { this.reconnects = (this.reconnects || 0) + 1; this.log(`[mcp] ${server}: the server forgot our session; reconnecting`); }
         // A protocol-level refusal (bad arguments, unknown tool) is the tool's answer, not a connection problem.
-        if (typeof e?.code === "number" && e.code !== -32000 && e.code !== -32001) { this.errors++; throw { code: "tool_error", server, message: String(e.message || e).slice(0, 500), result: null }; }
+        if (!http && typeof e?.code === "number" && e.code !== -32000 && e.code !== -32001) { this.errors++; throw { code: "tool_error", server, message: String(e.message || e).slice(0, 500), result: null }; }
         if (RATE_RE.test(String(e?.message || "")) && attempt < 8) { this.throttled++; await sleep(Math.min(120000, 10000 * 2 ** Math.min(attempt - 1, 3)) + Math.random() * 5000); continue; }
         // Transport trouble: reconnect and try again a couple of times, then report it the way the viewer would.
         if (attempt < 3) { await sleep(1500 * attempt); try { await this.connect(server); } catch {} continue; }
