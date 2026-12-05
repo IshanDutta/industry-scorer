@@ -95,10 +95,11 @@ jobs:
           BACKFILL: ${{ (inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh) && '1' || '' }}
           LEAN: ${{ (inputs.lean || inputs.lean_missing) && '1' || '' }}
           LEAN_MISSING: ${{ inputs.lean_missing && '1' || '' }}
+          BUDGET_SET: ${{ inputs.budget }}
         run: |
           # Paused from the runs page ("Daily updates: off", kept in the status branch's control.json): nothing runs
-          # except the history pass.
-          if [ "$BACKFILL" != "1" ] && [ -z "$INDUSTRIES" ] && git fetch -q origin status 2>/dev/null && git show FETCH_HEAD:control.json 2>/dev/null | grep -q '"daily_paused": *true'; then
+          # except the history pass, industries named by hand, and a run started by hand with its own spending stop.
+          if [ "$BACKFILL" != "1" ] && [ -z "$INDUSTRIES" ] && [ -z "$BUDGET_SET" ] && git fetch -q origin status 2>/dev/null && git show FETCH_HEAD:control.json 2>/dev/null | grep -q '"daily_paused": *true'; then
             echo "Daily updates are paused (turn them on from the runs page)." | tee -a "$GITHUB_STEP_SUMMARY"; echo "sectors=[]" >> "$GITHUB_OUTPUT"; exit 0
           fi
           # Every sector in the exports branch with at least one finished industry (a sector still adding industries,
