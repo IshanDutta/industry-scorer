@@ -88,7 +88,9 @@ and fires the same task as Compare (`PF_TRIGGER`, prompt in `runner/portfolio-ta
 with `sector` and `industries` set (run name "Update <industry>"; `JOB_ASKED=1`, so the industry gets the lead model's
 full update and fresh calls whatever the day brought, with no monthly cap; it then fills in anything still missing with
 the repair pass (`runRepairPass`, e.g. rule books for a regulator the rewrite newly names), so an update never leaves an
-industry "unfinished", and runs Times like this), then packs that industry's records
+industry "unfinished", and runs Times like this; a verdict rewrite after a repair (`refresh`) ends with the same repair, since
+it can name a new regulator too. The repair finishes passages the old length limits cut short; what no source can finish
+ends cleanly at its last whole sentence or item (`Patch.tidy`, no words added), so nothing trails off in "…"), then packs that industry's records
 (`runner/pack-industry.mjs`) into `pfparts`. The page brings them in (`indWatch`, `indApply`, `importRecords`).
 
 Each sector (the sector box in the picker) has **Update all N industries on GitHub** and **Pull from GitHub**

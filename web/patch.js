@@ -66,10 +66,14 @@ ${items.map((x) => `${x.id} (${x.where})
 Reply with ONLY JSON: {"fills": [{"id": "F1", "text": "the whole passage, finished"}]}`;
   }
 
-  /** A fill stands only if it keeps the saved start (all but its last, possibly broken, word) and adds to it. */
+  /**
+   * A fill stands only if it keeps the saved start (all but its last, possibly broken, word) and adds to it, or, as the
+   * prompt allows when the cut came mid-number or mid-name, ends the saved text cleanly a little before the cut.
+   */
   function acceptFill(cut, fill) {
     const base = norm(String(cut).replace(CUT, "")), f = norm(fill);
-    if (!f || CUT.test(f) || f.length <= base.length) return null;
+    if (!f || CUT.test(f)) return null;
+    if (f.length <= base.length) { const lcb = base.toLowerCase(), lcf = f.replace(/[\s.,;:·–-]+$/, "").toLowerCase(); return lcf.length < base.length && lcf.length >= Math.max(8, base.length * 0.4) && lcb.startsWith(lcf) && /[\s.,;:·()–-]/.test(base[lcf.length]) ? f.replace(/[\s,;:·–-]+$/, "") : null; } // the possibly broken last word must go
     const keep = base.replace(/\s*\S*$/, "");
     const lc = (s) => s.toLowerCase().replace(/[“”"']/g, "");
     if (keep.length >= 8 ? !lc(f).startsWith(lc(keep)) : !lc(f).startsWith(lc(base).slice(0, 4))) return null;
@@ -137,6 +141,31 @@ Reply with ONLY JSON: {"fills": [{"id": "F1", "text": "the whole passage, finish
         apply: (st, fix) => { if (st === "corrected" && fix) setAt(d.obj, d.path, fix); else if (st === "unsupported") setAt(d.obj, d.path, fallback(d.before)); } };
     });
   }
+  /**
+   * A passage nothing could finish (no source has the rest): ended cleanly where the complete part ends, so nothing on
+   * screen trails off in "…". Short fields (a citation, a value list) end at their last whole item; prose at its last
+   * whole sentence; otherwise the broken last word goes. No words are added.
+   */
+  const SHORT = new Set(["citation", "numeric_value", "effective", "name", "date", "value", "metric", "label", "title"]);
+  function tidy(cut, field = "") {
+    // A value list whose items were each cut ("a… · b…"): every item ends cleanly on its own.
+    if (/…\s+·\s/.test(String(cut))) return String(cut).split(/\s+·\s+/).map((x) => (CUT.test(x) ? tidy(x, field) : norm(x))).filter(Boolean).join(" · ");
+    const raw = String(cut), base = norm(raw.replace(CUT, "")), end = (s) => { let t = s, was; do { was = t; t = t.replace(/[\s,;:·(–—-]+$/, "").replace(/\s+(?:of|any|the|a|an|and|or|to|for|in|on|at|by|with|under|per|from|than|as|is|are|be|at least|up to|more than|less than)$/i, ""); } while (t !== was); return t.trim(); };
+    if (!base) return base;
+    const short = SHORT.has(field), whole = /(?:\s|[)\]"”])…\s*$/.test(raw); // cut after a whole word or a closed bracket
+    const open = base.lastIndexOf("(");
+    const at = (seps) => { const i = Math.max(...seps.map((x) => base.lastIndexOf(x))); return i >= 6 ? end(base.slice(0, i)) : null; };
+    // The last whole sentence: a stop followed by a new sentence, not an abbreviation ("Jan.", "U.S.", "No.").
+    const sentence = () => { const ends = [...base.matchAll(/[.!?]["”')\]]?(?=\s+["“(\[]?[A-Z0-9])/g)].map((m) => base.slice(0, m.index + m[0].length)).reverse();
+      return ends.find((t) => t.length >= 20 && !/\b(?:[A-Za-z]|[A-Z][a-z]{1,3}|No|Inc|Co|Corp|Ltd|U\.S|v|vs|e\.g|i\.e|al|Art|Arts|Sec|Reg|Stat|ch|c)\.$/.test(t)) || null; };
+    const word = () => end(base.replace(/\s*\S*$/, ""));
+    if (!short) { const t = sentence(); if (t) return t; }
+    if (!whole && open >= 8 && open > base.lastIndexOf(")")) { const t = end(base.slice(0, open)); if (t) return field === "numeric_value" && !/\d/.test(t) ? "" : t; } // what's before an unclosed bracket is whole
+    const keepNum = (t) => (field === "numeric_value" && t && !/\d/.test(t) ? "" : t); // a value with no number left says nothing
+    if (!short) return sentence() || (whole ? end(base) : null) || at(["; ", " · "]) || word() || base;
+    if (whole && /[)\]"”]$/.test(base)) return end(base);
+    return keepNum(at(["; ", " · "]) || sentence() || (whole ? end(base) : null) || at([", "]) || word());
+  }
   function fallback(cut) {
     const base = norm(String(cut).replace(CUT, "")), m = base.match(/^(.*[.!?])\s/);
     return m && m[1].length >= 20 ? m[1] : cut;
@@ -153,7 +182,7 @@ Reply with ONLY JSON: {"fills": [{"id": "F1", "text": "the whole passage, finish
     return fresh.length ? { cs, claims: fresh } : null;
   }
 
-  const Patch = { cuts, getAt, setAt, context, idsIn, snippet, fillPrompt, acceptFill, plan, recheck, rebuild, fillClaims, fallback, unchecked, SKIP };
+  const Patch = { cuts, getAt, setAt, context, idsIn, snippet, fillPrompt, acceptFill, plan, recheck, rebuild, fillClaims, fallback, tidy, unchecked, SKIP };
   if (typeof module !== "undefined" && module.exports) module.exports = Patch;
   else root.Patch = Patch;
 })(typeof window !== "undefined" ? window : globalThis);
