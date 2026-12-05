@@ -16666,7 +16666,9 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       case "not_granted": return "This page isn't allowed to use Claude in this view. Reload the page and allow it when asked, then run the agent.";
       case "sampling_disabled": return "Claude isn't available to pages for your account.";
       case "tools_unavailable": return "This view can't give Claude tools, so the agent can't research. Try the Claude web or desktop app.";
-      case "rate_limited": return "Your Claude plan's usage limit was reached. That limit is on your Claude subscription (it resets every few hours and weekly), not your API/Console credit balance. Everything finished so far is saved: open this industry again after the limit resets and choose \"Resume where it stopped\".";
+      case "rate_limited": if (e?.budget || /^Spending cap reached/.test(String(e?.message || ""))) return `${String(e.message).replace(/\.$/, "")}: the run stopped spending. Everything finished so far is saved; running it again continues.`;
+        if (JOB) return `The Anthropic API refused more requests (${String(e?.message || "credit balance or spend limit").slice(0, 160)}). Everything finished so far is saved.`;
+        return "Your Claude plan's usage limit was reached. That limit is on your Claude subscription (it resets every few hours and weekly), not your API/Console credit balance. Everything finished so far is saved: open this industry again after the limit resets and choose \"Resume where it stopped\".";
       case "session_expired": return "Your Claude session expired. Sign in again and run the agent.";
       case "invalid_json": return "The agent's answer wasn't in the expected format. Run it again.";
       case "prompt_too_large": return "The research grew too large for one pass. Run it again.";
@@ -18531,7 +18533,11 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       const claims = jb.u.claims.map((c, i) => Object.assign(c, { id: "C" + (i + 1) }));
       let raw = null;
       try { raw = await call(RegBook.factcheckPrompt(claims, jb.idx, `text added to the ${name} industry's rule books`), `Repair, new rule-book text fact-checked: ${name}`); }
-      catch (e) { if (FATAL.has(e?.code)) throw e; raw = { results: [] }; } // if the check can't run, nothing new stands (unlabeled counts as unsupported)
+      catch (e) { if (FATAL.has(e?.code)) throw e; raw = null; }
+      // If the check couldn't run (the run's spending stop, an API error), the text stays unchecked for the next repair
+      // instead of being removed: a check that didn't happen isn't a check that failed. A check that ran but labeled
+      // nothing is still treated as before.
+      if (!raw || (raw.error && !raw.results)) continue;
       const fc = RegBook.applyFactcheck(null, { claims, finalize: jb.u.cs.finalize }, raw, jb.idx);
       jb.save(fc); checked += claims.length; removed += fc.summary.removed;
     }
