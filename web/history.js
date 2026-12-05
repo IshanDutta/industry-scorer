@@ -38,6 +38,25 @@
     const levels = []; let L = 100; for (const r of rets) { L *= 1 + r; levels.push(L); }
     return { dates, rets, levels };
   }
+  /**
+   * The industry's level built from its own companies, for when FMP's industry series comes back short:
+   * list = [{dates, values, w}] (each company's adjusted closes and its weight, e.g. market cap). Each day's return is
+   * the weighted mean over the companies that have both that day and the day before (so a company listed later joins
+   * when it starts); a day's single-company move is capped at ±50% as a guard against a bad price. -> {dates, rets, levels}
+   */
+  function companyLevel(list) {
+    const cos = (list || []).filter((c) => c?.dates?.length > 1 && isNum(c.w) && c.w > 0).map((c) => { const m = new Map(); c.dates.forEach((d, i) => { const v = Number(c.values[i]); if (v > 0) m.set(String(d).slice(0, 10), v); }); return { m, w: c.w }; });
+    const all = [...new Set(cos.flatMap((c) => [...c.m.keys()]))].sort();
+    const dates = [], rets = [], levels = []; let L = 100;
+    for (let i = 1; i < all.length; i++) {
+      let num = 0, den = 0;
+      for (const c of cos) { const a = c.m.get(all[i - 1]), b = c.m.get(all[i]); if (a && b) { num += c.w * Math.max(-0.5, Math.min(0.5, b / a - 1)); den += c.w; } }
+      if (!den) continue;
+      if (!dates.length) { dates.push(all[i - 1]); rets.push(0); levels.push(L); }
+      const r = num / den; L *= 1 + r; dates.push(all[i]); rets.push(r); levels.push(L);
+    }
+    return { dates, rets, levels };
+  }
   /** FMP historical-industry-pe rows -> {dates, pe} for one exchange (positive, sane values only). */
   function peSeries(rows, exchange) {
     const pts = (rows || []).filter((r) => (!exchange || r.exchange === exchange) && Number(r.pe) > 0 && Number(r.pe) < 500).map((r) => [String(r.date).slice(0, 10), Number(r.pe)]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
@@ -196,7 +215,7 @@
     return L.join("\n");
   }
 
-  const History = { H, levelSeries, peSeries, drawdowns, analogs, valuation, seasonality, rateRegime, tracking, build, trailing, trailingByDate, peerTable, digest, quant };
+  const History = { H, levelSeries, companyLevel, peSeries, drawdowns, analogs, valuation, seasonality, rateRegime, tracking, build, trailing, trailingByDate, peerTable, digest, quant };
   if (typeof module !== "undefined" && module.exports) module.exports = History;
   else root.History = History;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -46,4 +46,12 @@ assert.strictEqual(Hs.build({ perfRows: perf.slice(0, 100) }), null);
   const rows = [{ industry: "A & B", rows: dates.map((d, k) => ({ date: d, exchange: "NYSE", averageChange: 0.1 })), weights: { NYSE: 1 }, companies: 20 }];
   const pt = Hs.peerTable(rows, "A & B"); assert(isFinite(pt.rows[0].r6m) && isFinite(pt.rows[0].r1y), "peer table has 6M and 1Y");
 }
+// companyLevel: the industry built from its companies when FMP's industry series is short.
+{ const A = { dates: ["2020-01-01", "2020-01-02", "2020-01-03"], values: [10, 11, 11], w: 3 }, B = { dates: ["2020-01-02", "2020-01-03"], values: [20, 22], w: 1 };
+  const c = Hs.companyLevel([A, B]);
+  assert(c.dates.join() === "2020-01-01,2020-01-02,2020-01-03", "dates from the first day with a move");
+  assert(Math.abs(c.rets[1] - 0.1) < 1e-12, "day 2: only A has both days");
+  assert(Math.abs(c.rets[2] - (3 * 0 + 1 * 0.1) / 4) < 1e-12, "day 3: B joins, weighted by size");
+  assert(Math.abs(c.levels[2] - 100 * 1.1 * 1.025) < 1e-9, "levels chain");
+  assert(Hs.companyLevel([]).dates.length === 0, "nothing in, nothing out"); }
 console.log("history tests passed");
