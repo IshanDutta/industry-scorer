@@ -65,4 +65,21 @@ const r3 = RB.applyFactcheck(null, { claims: part3, finalize: u.cs.finalize }, {
 assert.strictEqual(bk3.rules[0].industry_impact, "Vendors lost 10% of sales [RA1].", "unsupported new sentence removed, checked text kept");
 assert.strictEqual(r3.summary.removed, 1);
 assert.strictEqual(P.unchecked({ book: bk3, checks: [...doc3.checks] }, RB.bookSpec, RB), null, "nothing new: nothing to check");
+// tidy: what no source could finish ends cleanly, with no words added and no "…" left.
+assert.strictEqual(P.tidy("3x damages · $14,308-$28,619 per claim (inflation-adjusted ran… · 6-year limitations period (up to 10 years under §…", "numeric_value"), "3x damages · $14,308-$28,619 per claim · 6-year limitations period");
+assert.strictEqual(P.tidy("Up to $2M per anti-bribery violation (corporate) …", "numeric_value"), "Up to $2M per anti-bribery violation (corporate)", "cut after a whole word keeps it");
+assert.strictEqual(P.tidy("Executive Order 14006, 86 FR 7483 (signed Jan. 26, 2021); rescinded by Executive Order 1…", "citation"), "Executive Order 14006, 86 FR 7483 (signed Jan. 26, 2021)");
+assert.strictEqual(P.tidy("Title V thresholds: 100 tpy of any r…", "numeric_value"), "Title V thresholds: 100 tpy", "dangling small words go");
+assert.strictEqual(P.tidy("Final rule Dec. 2018 (rule effective Feb. 25, 2019); compliance mandatory for fiscal years beginning on or after Jan. 1, 2…", "effective"), "Final rule Dec. 2018 (rule effective Feb. 25, 2019)", "a date isn't cut in half");
+assert.strictEqual(P.tidy("Examples: Conn. Gen. Stat. §38a-136; N.Y. Ins. Law §4105 (P&C) and §4207 (life); Neb. …", "citation"), "Examples: Conn. Gen. Stat. §38a-136; N.Y. Ins. Law §4105 (P&C) and §4207 (life)", "an unfinished list item goes");
+assert.strictEqual(P.tidy("Effective on or after Jan. 1, 2025 for most provisions. Plan years beginning on or after Jan. 1, 2…", "effective"), "Effective on or after Jan. 1, 2025 for most provisions.", "Jan. isn't a sentence end");
+assert.strictEqual(P.tidy("The direct cost is small. The earnings effect is modest, but a multiple-sensitive group (P/E of 25…", "industry_impact"), "The direct cost is small.", "prose ends at its last whole sentence");
+assert.strictEqual(P.tidy("Release No. 33-8335, 68 FR 64952 (Nov. 17, 2003)…", "name"), "Release No. 33-8335, 68 FR 64952 (Nov. 17, 2003)", "a closed bracket was whole");
+assert.strictEqual(P.tidy("Pre-emptive recovery plans must cover at least 60…", "numeric_value"), "", "a value with its number cut off says nothing");
+assert.strictEqual(P.tidy("Demand held up. Margins rose. The agencies are watching the waterworks consolid…", "today"), "Demand held up. Margins rose.");
+for (const t of ["a b c d e f g h…", "Clayton Act §7, 15 U.S.C. §18; precedent No. 1:20-cv-0135…"]) assert.ok(!/…/.test(P.tidy(t, "citation")), t);
+// acceptFill: ending cleanly a little before the cut counts, as the prompt allows; a stub doesn't.
+assert.strictEqual(P.acceptFill("Up to $2M per claim (inflation-adjusted ran…", "Up to $2M per claim"), "Up to $2M per claim");
+assert.strictEqual(P.acceptFill("Some long text here about x…", "Some"), null);
+assert.strictEqual(P.acceptFill("Some long text here about x…", "Different text entirely"), null);
 console.log("patch tests passed");

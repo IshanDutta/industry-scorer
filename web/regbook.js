@@ -52,7 +52,7 @@
     const acr = [...new Set((name.match(/\b[A-Z][A-Z&]{1,7}\b/g) || []).filter((a) => !STOP.has(a)))];
     if (/\bEU\b|European Commission/i.test(name)) acr.push("European Commission", "EU Commission", "Brussels");
     const full = name.split(/\s+[—–-]\s+|\(|\)/).map((x) => x.trim()).filter((x) => x.length > 8 && !/^[A-Z&]+$/.test(x));
-    const lever = (body?.levers || []).map((l) => String(l).trim().toLowerCase().split(/\s+/).slice(0, 3).map((w, i, a) => (i === a.length - 1 && w.length > 6 ? w.slice(0, w.length - 2) + "\\w*" : w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("\\s+")).filter((x) => x.length > 4);
+    const lever = (body?.levers || []).map((l) => String(l).trim().toLowerCase().split(/\s+/).slice(0, 3).map((w, i, a) => { const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return i === a.length - 1 && w.length > 6 && /\w\w$/.test(w) ? esc(w.slice(0, w.length - 2)) + "\\w*" : esc(w); }).join("\\s+")).filter((x) => x.length > 4);
     const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const reAcr = acr.length ? new RegExp(`\\b(?:${acr.map(esc).join("|")})\\b`) : null;
     const reTxt = full.length || lever.length ? new RegExp(`(?:${[...full.map(esc), ...lever].join("|")})`, "i") : null;
@@ -106,7 +106,7 @@
       const x = { id: store.prefix + (store.items.length + 1), kind: "R", ...it }; store.items.push(x); return x;
     };
     const view = (x) => ({ id: x.id, date: x.date, symbol: x.symbol, source: x.source, title: x.title, summary: trim(x.summary, 400) });
-    const kw = (k) => { if (!k) return () => true; const re = new RegExp(String(k).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").slice(0, 60), "i"); return (t) => re.test(t); };
+    const kw = (k) => { if (!k) return () => true; const re = new RegExp(String(k).slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"); return (t) => re.test(t); };
     const tools = [{
       name: "search_company_news",
       description: "Search up to a year of news for up to 10 tickers, optionally filtered by a keyword (e.g. an agency acronym, a rule name, 'export license'). Returns items with citable IDs: [{id, date, symbol, source, title, summary}].",

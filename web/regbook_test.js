@@ -109,5 +109,9 @@ const today = "2026-10-18";
   // ---- bodies list critic keeps levers and drops vague names
   const reg = Team.cleanReg({ regulators: [{ name: "The government", why: "x" }, { name: "BIS — Bureau of Industry and Security", jurisdiction: "US Federal", why: "w", levers: ["export licenses", "Entity List", "", 5, "x", "y"] }] }, idx, doc);
   assert.strictEqual(reg.regulators.length, 1); assert.deepStrictEqual(reg.regulators[0].levers, ["export licenses", "Entity List", "5", "x"]);
+  // A lever with a bracket in it (the SEC's "merger registration (S-4/proxy)") used to make an invalid search.
+  const mSec = RB.bodyMatcher({ name: "SEC — Securities and Exchange Commission", levers: ["10-Q/10-K filing deadlines", "risk-factor disclosure", "merger registration (S-4/proxy)", "rule (proposed"] });
+  assert.ok(mSec("The SEC declared the S-4 effective"), "matches by acronym");
+  assert.ok(mSec("merger registration (s-4/proxy) filed"), "matches the bracketed lever");
   console.log("regbook tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });
