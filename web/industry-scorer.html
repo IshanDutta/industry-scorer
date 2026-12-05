@@ -18766,7 +18766,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
           // trails off in "…" and the next repair doesn't pay to try it again.
           // (Only once every finishing call ran: a call that failed leaves its passages for the next repair to try.)
           let ended = 0;
-          if (!fillFailed) for (const t of targets) for (const c of Patch.cuts(t.obj)) { const v = Patch.tidy(c.text, String(c.path[c.path.length - 1])); if (v && v !== c.text) { Patch.setAt(t.obj, c.path, v); ended++; done.push({ key: t.key, obj: t.obj, path: c.path, before: c.text, after: v }); } }
+          if (!fillFailed) for (const t of targets) for (const c of Patch.cuts(t.obj)) { const f = String(c.path[c.path.length - 1]), v = Patch.tidy(c.text, f); if (v !== c.text && (v || f === "numeric_value")) { // a value whose number was cut off is left empty (the line is hidden) Patch.setAt(t.obj, c.path, v); ended++; done.push({ key: t.key, obj: t.obj, path: c.path, before: c.text, after: v }); } }
           // Rule books are fact-checked: what was just finished in them is too (text their check log has never seen).
           { const r = await checkNewClaims(name, call); if (r.checked) dr.sections.push(`${name}: ${r.checked} new rule-book claims fact-checked, ${r.removed} removed`); }
           if (chunks.length) {
