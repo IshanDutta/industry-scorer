@@ -86,7 +86,9 @@ Nothing updates industries on a schedule (the daily update, the market alarm and
 they still run by hand). Each industry's page has an **Update** button (`indUpdate`): it writes `pfjobs/in-<industry>`
 and fires the same task as Compare (`PF_TRIGGER`, prompt in `runner/portfolio-task.md`), which runs `daily-update.yml`
 with `sector` and `industries` set (run name "Update <industry>"; `JOB_ASKED=1`, so the industry gets the lead model's
-full update and fresh calls whatever the day brought, with no monthly cap), then packs that industry's records
+full update and fresh calls whatever the day brought, with no monthly cap; it then fills in anything still missing with
+the repair pass (`runRepairPass`, e.g. rule books for a regulator the rewrite newly names), so an update never leaves an
+industry "unfinished", and runs Times like this), then packs that industry's records
 (`runner/pack-industry.mjs`) into `pfparts`. The page brings them in (`indWatch`, `indApply`, `importRecords`).
 
 Each sector (the sector box in the picker) has **Update all N industries on GitHub** and **Pull from GitHub**
