@@ -4,15 +4,16 @@ const assert = require("assert");
 const D = require("./daily.js");
 const rec = { industry: { index: { dates: ["2026-12-01", "2026-12-02", "2026-12-03"], levels: [100, 101, 99] }, constituents: [{ symbol: "A", px: 10 }, { symbol: "B", px: 20 }], summary: {} },
   agent: { result: { daily: { as_of: "2026-12-01" } } }, research: { items: [{ title: "Old story" }] } };
-// No fetch yet: both views compare with the analysis.
+// No fetch yet: both views compare with the analysis's date; Today shows news the analysis already read too.
 assert.strictEqual(D.prevState(rec).as_of, "2026-12-01");
+assert.deepStrictEqual(D.prevState(rec, { fetch: true }).items, []);
 assert.deepStrictEqual(D.prevState(rec, { fetch: true }).cons, { A: 10, B: 20 });
 // After a fetch: the analysis still compares with its own date and prices; the next fetch compares with the last fetch.
 rec.industry.base = { as_of: "2026-12-01", cons: { A: 9, B: 21 } };
 rec.industry.today = { to: "2026-12-03", news: [{ title: "Fetched story" }], filings: [] };
 const pb = D.prevState(rec), pf = D.prevState(rec, { fetch: true });
 assert.strictEqual(pb.as_of, "2026-12-01"); assert.deepStrictEqual(pb.cons, { A: 9, B: 21 }); assert.deepStrictEqual(pb.items, ["old story"]);
-assert.strictEqual(pf.as_of, "2026-12-03"); assert.deepStrictEqual(pf.cons, { A: 10, B: 20 }); assert.deepStrictEqual(pf.items, ["old story", "fetched story"]);
+assert.strictEqual(pf.as_of, "2026-12-03"); assert.deepStrictEqual(pf.cons, { A: 10, B: 20 }); assert.deepStrictEqual(pf.items, ["fetched story"], "only what the last digest showed counts as seen");
 const cur = { doc: { index: { dates: ["2026-12-03", "2026-12-04"], levels: [99, 97] }, constituents: [{ symbol: "A", name: "Alpha", px: 11, weight: 0.6 }, { symbol: "B", name: "Beta", px: 18, weight: 0.4 }], summary: { vol_1y: 0.25 } },
   pack: { items: [{ kind: "N", title: "Fetched story", date: "2026-12-04" }, { kind: "N", title: "Alpha wins big contract", date: "2026-12-04", symbol: "A", url: "https://x/1", source: "Reuters" },
     { kind: "N", title: "Alpha wins big contract!", date: "2026-12-04", symbol: "A" }, { kind: "N", title: "Too old", date: "2026-12-01" }] },

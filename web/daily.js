@@ -33,9 +33,9 @@
     // last fetch instead (for the day's "Today" digest).
     const plain = () => prevState({ ...rec, industry: { ...d, base: null, today: null } });
     if (d.base && !fetch) return { ...plain(), as_of: d.base.as_of, cons: d.base.cons || {} };
-    if (fetch && d.today?.to) return { ...plain(), as_of: d.today.to,
-      items: [...(rec?.research?.items || []).map((i) => lc(i.title).slice(0, 90)), ...(d.today.news || []).map((i) => lc(i.title).slice(0, 90))],
-      filings: [...(res.daily?.filings || []), ...(d.today.filings || []).map((f) => f.url)] };
+    // "Today" lists every headline since the last fetch, whether or not the analysis has already read it: only what the
+    // previous day's digest showed counts as seen.
+    if (fetch) return { ...plain(), ...(d.today?.to ? { as_of: d.today.to } : {}), items: (d.today?.news || []).map((i) => lc(i.title).slice(0, 90)), filings: (d.today?.filings || []).map((f) => f.url) };
     return {
       as_of: res.daily?.as_of || (n ? idx.dates[n - 1] : d.as_of) || ag.as_of || null,
       updated: res.daily?.date || ag.as_of || null,
