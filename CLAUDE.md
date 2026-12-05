@@ -99,6 +99,18 @@ run that reaches the time limit keeps what it finished). The task doesn't wait o
 request done when the run succeeded, and the page (`secWatch`) then runs Update everything from GitHub once
 (`secPullSoon`; remembered in localStorage so it isn't repeated). Pull is that copy and import alone.
 
+## The daily fetch and "Today"
+
+`daily-fetch.yml` runs every day after the close (and by hand): for each sector, `run.mjs` with `JOB_FETCH=1` calls the
+page's `runFetch`, code only (spending stop $0.50). For every finished industry it rebuilds the top 50 (`refreshIndustry`),
+gathers the news with `Research.gather` (kept in the digest, not in the run's research pack, so the analysis's citations
+don't change), and adds 8-K filings, FMP's earnings calendar and rating changes for the 20 largest (`analyst`/`grades`).
+`Daily.todayDigest` makes the day's digest (`d.today`: moves of every company, new headlines deduplicated, filings,
+earnings, ratings, and `signals` = `Daily.deltas` triggers since the analysis). `d.base` keeps the analysis's as-of date and
+prices, and `Daily.prevState` uses it, so the next analysis update still compares with what the analysis last saw (an
+analysis update's refresh drops `base` and keeps `today`). The industry page shows it in the **Today** section
+(`todaySection`, after the snapshot). Next: a gatekeeper reads `today.signals` and rewrites only what's worth it.
+
 ## Folded industries
 
 A few FMP industry labels hold only a handful of companies that plainly belong in a bigger industry (FMP files

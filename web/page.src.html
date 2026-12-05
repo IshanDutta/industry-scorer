@@ -212,6 +212,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .retcard.on.up { background: color-mix(in srgb, var(--pos) 14%, var(--surface)); border-color: color-mix(in srgb, var(--pos) 55%, var(--line)); }
 .retcard.on.down { background: color-mix(in srgb, var(--neg) 14%, var(--surface)); border-color: color-mix(in srgb, var(--neg) 55%, var(--line)); }
 .retcard:disabled { opacity: .4; cursor: not-allowed; }
+.today-sub { display: grid; gap: 8px; margin: 14px 0 0; }
+.today-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.today-list li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface); display: grid; gap: 3px; }
+.today-list li .meta { font-size: 12px; color: var(--muted); }
+.today-list li .t { font-weight: 600; } .today-list li a { color: var(--ink); text-decoration: none; } .today-list li a:hover { text-decoration: underline; }
+.today-list li.up { border-left: 3px solid var(--pos); } .today-list li.down { border-left: 3px solid var(--neg); }
+.today-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .coread { border-left: 3px solid var(--accent); background: var(--sunk); padding: 10px 14px; margin: 0 0 16px; border-radius: 0 var(--r) var(--r) 0; }
 .coread p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.55; max-width: 100ch; }
 .coread.pending { border-left-color: var(--line); }
@@ -3422,6 +3429,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           if (!(await loadInto(name))) throw new Error("couldn't load the saved run");
           const fake = { name, cancel: false, ctls: new Set(), label: "", frac: 0 };
           await refreshIndustry(name, bench, () => {}, fake);
+          // The analysis is now up to date with today: the fetch's baseline goes; the day's "Today" digest stays.
+          if (snap.industry?.today && !S.industries[sl].today) S.industries[sl].today = snap.industry.today;
           await runResearchStep(name, { shared: false, run: null });
           // Macro: the same indicators as the full run, re-read today, under the same IDs (the reports cite them).
           const om = snap.macro;
@@ -3646,6 +3655,70 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
    * most like the last one and what followed (code), and the historian's notes on them (one call per window, reused when
    * the same stretches come back). Run on GitHub at the end of every daily update (or alone with windows=true); saved on the run as `twin`.
    */
+  /**
+   * The daily fetch (code only, no Claude): for every finished industry of a sector, today's data for its top 50
+   * companies (the list rebuilt from FMP, prices, returns, estimates and positioning), every new headline and press
+   * release, 8-K filings, rating changes (the 20 largest) and earnings reports, saved as the industry's "Today" digest
+   * (d.today). The analysis isn't touched: the research pack and the world wire its reports cite stay as they were, and
+   * d.base keeps the date and prices the analysis last saw, so the next analysis update compares with those.
+   * d.today.signals: what has changed since the analysis (Daily.deltas' triggers), for the gatekeeper to read later.
+   */
+  async function runFetch(sector, { names = null, concurrency = 4 } = {}) {
+    if (busy() || !S.mcp) return;
+    const dr = S.dailyRun = { sector, phase: "fetch", label: "Starting the daily fetch", done: [], quiet: [], revised: [], failed: [], sections: [], sectionsFailed: [], held: [], calls: 0, of: 0, working: new Set() };
+    try {
+      const rec = await secGet(sector);
+      const list = (names || rec?.done?.H || rec?.names || []).filter((n) => !rec?.skip?.[n]);
+      const have = []; for (const n of list) { const r = await idbGet("run:" + slug(n)).catch(() => null); if (r?.industry?.summary) have.push(n); }
+      dr.of = have.length;
+      if (!have.length) { S.notices = [{ kind: "warn", text: `No finished ${sector} industry to fetch for.` }]; return; }
+      dr.label = "Market data, 8-K filings, earnings and the news wire (no Claude)";
+      const bench = await refreshBenchmark();
+      await detectEod();
+      const t0 = new Date(today() + "T00:00:00Z"); t0.setUTCDate(t0.getUTCDate() - 7);
+      const [filings, earnings, wire] = await Promise.all([
+        recent8Ks().catch(() => []),
+        optional(() => fmp("calendar", { endpoint: "earnings-calendar", from_date: t0.toISOString().slice(0, 10), to_date: today() }), []),
+        World.gatherWire(S.eod ? eodCall : null, fmp, { today: today(), isFatal: (e) => FATAL.has(e?.code) && e?.server !== EOD_SERVER, onStep: () => {} }).catch(() => ({ items: [] })),
+      ]);
+      const totals = { news: 0, filings: 0, earnings: 0, ratings: 0, companies: 0 }, signalled = [];
+      dr.phase = "industries";
+      await pool(have, Math.max(1, concurrency), async (name) => {
+        if (JOB && S.jobStopped) return;
+        const sl = slug(name); dr.working.add(name);
+        try {
+          const snap = await idbGet("run:" + sl);
+          if (!(await loadInto(name))) throw new Error("couldn't load the saved run");
+          const old = S.industries[sl], prevFetch = Daily.prevState(snap, { fetch: true });
+          // The analysis's own baseline: kept from an earlier fetch, else taken now, before today's prices replace it.
+          const base = old.base || { as_of: Daily.prevState(snap).as_of, cons: Daily.prevState(snap).cons };
+          await refreshIndustry(name, bench, () => {}, { name, cancel: false, ctls: new Set(), label: "", frac: 0 });
+          const d = S.industries[sl];
+          const pack = await Research.gather(fmp, S.eod ? eodCall : null, { today: today(), industry: name, constituents: d.constituents || [], isFatal: (e) => FATAL.has(e?.code) && e?.server !== EOD_SERVER, onStep: () => {} });
+          // Rating changes for the 20 largest (FMP sends each company's whole history, so not all 50 every day).
+          const grades = {};
+          for (const c of (d.constituents || []).slice().sort((a, b) => num(b.weight) - num(a.weight)).slice(0, 20)) {
+            const rows = await optional(() => fmp("analyst", { endpoint: "grades", symbol: c.symbol }), []);
+            grades[c.symbol] = (Array.isArray(rows) ? rows : []).filter((g) => String(g.date || "") >= base.as_of).slice(0, 30);
+          }
+          const cur = { doc: d, pack, world: wire, filings, spy: { dates: bench.spy.dates, closes: bench.spy.closes } };
+          const sinceAnalysis = Daily.deltas({ ...Daily.prevState(snap), as_of: base.as_of, cons: base.cons }, { ...cur, calendar: S.agents[sl]?.calendar, macroRows: [], relevance: {} }, today());
+          d.base = base;
+          d.today = jsonSafe(Daily.todayDigest(prevFetch, { ...cur, earnings, grades }, today(), sinceAnalysis.triggers));
+          for (const k of Object.keys(totals)) totals[k] += d.today.counts[k] || 0;
+          if (d.today.signals.length) signalled.push(name);
+          await doFlush(name); dr.done.push(name);
+        } catch (e) {
+          if (FATAL.has(e?.code)) throw e;
+          dr.failed.push(`${name} (${String(e?.message || e?.code || e).slice(0, 120)})`);
+        } finally { dr.working.delete(name); dropFromMemory(name); }
+      });
+      S.notices = [{ kind: dr.failed.length ? "warn" : "info", text: `Daily fetch of ${sector}: ${dr.done.length} of ${have.length} industries, ${totals.companies} companies; ${totals.news} new headlines, ${totals.filings} 8-K filings, ${totals.earnings} earnings reports, ${totals.ratings} rating changes. Signals since the last analysis in ${signalled.length}${signalled.length ? ` (${signalled.join(", ")})` : ""}.${dr.failed.length ? ` Failed: ${dr.failed.join("; ")}.` : ""}` }];
+    } catch (e) {
+      S.notices = [{ kind: "err", text: `The daily fetch of ${sector} stopped: ${errText(e)}` }];
+    } finally { S.dailyRun = null; renderAll(); }
+  }
+
   async function runWindowsPass(sector, { names = null, concurrency = 4 } = {}) {
     if (busy() || !S.mcp) return;
     const dr = S.dailyRun = { sector, phase: "windows", label: "Starting Times like this", done: [], quiet: [], revised: [], failed: [], sections: [], sectionsFailed: [], held: [], calls: 0, of: 0, working: new Set(), windows: true };
@@ -4713,6 +4786,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       if (!o.backfill && !o.refresh && !S.jobStopped) { await runWindowsPass(sector, { names: o.names || null, concurrency: o.concurrency || 4 }); S.notices = [...n0, ...S.notices]; } })(); return true; },
     lean: (sector, opts) => { runLeanPass(sector, opts || {}); return true; },
     windows: (sector, opts) => { S.jobStopped = false; runWindowsPass(sector, opts || {}); return true; },
+    fetch: (sector, opts) => { S.jobStopped = false; runFetch(sector, opts || {}); return true; },
     repair: (sector, opts) => { S.jobStopped = false; runRepairPass(sector, opts || {}); return true; },
     rulebooks: (sector, opts) => { S.jobStopped = false; runRulebookPass(sector, opts || {}); return true; },
     repairPlan: async (name) => { if (!(await loadInto(name))) return null; const w = repairPlan(name); dropFromMemory(name); return w; },
@@ -5429,6 +5503,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
 
       <div class="shell">${sideNav(industryGroups(d))}<div class="stream">
       ${analysisPanel(d, ag, pack)}
+      ${todaySection(d)}
       ${planSection(d, ag)}
       <section class="panel" id="scores"><div class="panel-head"><h2>Scores</h2><span class="small muted">0–100 for each investor type${best ? `. Best fit: <b style="color:var(--ink)">${Score.PROFILES[best].label}</b>` : ""}</span></div>
         <div class="prof-cards">${cards}</div>
@@ -6616,9 +6691,35 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     pick(current() || secs[0].id);
   }
   /** The industry report's sidebar, in the order the sections appear. */
+  /**
+   * "Today": what the daily fetch found for this industry's top 50 since the day before (code only, d.today): the
+   * day's movers, earnings, rating changes, 8-K filings and every new headline with its link, and what has changed since
+   * the analysis was last updated (the signals the gatekeeper reads). Nothing here is written by Claude.
+   */
+  function todaySection(d) {
+    const t = d.today; if (!t?.date) return "";
+    const age = Math.round((Date.parse(today()) - Date.parse(t.date)) / 864e5);
+    const big = (x) => { x = Number(x); return !isFinite(x) ? "—" : Math.abs(x) >= 1e9 ? `$${(x / 1e9).toFixed(1)}B` : Math.abs(x) >= 1e6 ? `$${(x / 1e6).toFixed(0)}M` : `$${Math.round(x).toLocaleString()}`; };
+    const dir = (x) => (isNum(x) ? (x > 0.0005 ? "up" : x < -0.0005 ? "down" : "flat") : "flat");
+    const head = `<div class="small muted">${age <= 0 ? "Fetched today" : `Fetched ${age === 1 ? "yesterday" : `${age} days ago`}`} · since ${esc(fmtShort(t.since))}: the industry ${pct(t.move)} vs the S&P 500 ${pct(t.spy)}${isNum(t.z) ? ` (${Math.abs(t.z).toFixed(1)}× a normal move)` : ""}. Data only: nothing here is written by Claude.</div>`;
+    const chips = `<div class="today-chips">${[[t.counts?.news, "new headlines"], [t.counts?.earnings, "earnings reports"], [t.counts?.ratings, "rating changes"], [t.counts?.filings, "8-K filings"]].map(([n, l]) => `<span class="chip">${n || 0} ${l}</span>`).join("")}</div>`;
+    const sig = t.signals?.length ? `<div class="notice warn"><span><b>Since the analysis was last updated</b> (what decides whether it's rewritten):${ptList(t.signals.map(esc))}</span></div>`
+      : `<div class="small muted">Nothing unusual since the analysis was last updated.</div>`;
+    const mv = (t.moves || []).filter((m) => isNum(m.ret));
+    const movers = mv.length ? `<div class="today-sub"><h3>Biggest moves of the top ${t.counts?.companies || mv.length}</h3><div class="retgrid">${mv.slice(0, 12).map((m) => `<div class="retcard ${dir(m.ret)}" title="${esc(m.name || m.symbol)}"><span class="eyebrow">${esc(m.symbol)}</span><span class="rv">${pct(m.ret)}</span></div>`).join("")}</div>
+      ${mv.length > 12 ? `<details class="inner"><summary class="small">Every company (${mv.length})</summary><div class="tbl-wrap"><table class="stackable"><thead><tr><th>Company</th><th class="n">Move</th><th class="n">Price</th><th class="n">Weight</th></tr></thead><tbody>${mv.map((m) => `<tr><td>${esc(m.symbol)} · ${esc(m.name || "")}</td><td class="n ${dir(m.ret) === "flat" ? "" : dir(m.ret)}">${pct(m.ret)}</td><td class="n">${isNum(m.px) ? m.px.toFixed(2) : "—"}</td><td class="n">${pct(m.weight, false)}</td></tr>`).join("")}</tbody></table></div></details>` : ""}</div>` : "";
+    const earn = t.earnings?.length ? `<div class="today-sub"><h3>Earnings reported</h3><ul class="today-list">${t.earnings.map((e) => `<li class="${dir(e.eps_surprise ?? e.rev_surprise)}"><b>${esc(e.symbol)}</b> <span class="small">${esc(e.name || "")}</span><span class="meta">${esc(fmtShort(e.date))} · EPS ${e.eps ?? "—"}${e.eps_est != null ? ` vs ${e.eps_est} expected${isNum(e.eps_surprise) ? ` (${pct(e.eps_surprise)})` : ""}` : ""} · revenue ${big(e.rev)}${e.rev_est != null ? ` vs ${big(e.rev_est)}${isNum(e.rev_surprise) ? ` (${pct(e.rev_surprise)})` : ""}` : ""}</span></li>`).join("")}</ul></div>` : "";
+    const rat = t.ratings?.length ? `<div class="today-sub"><h3>Rating changes</h3><ul class="today-list">${t.ratings.map((r) => `<li class="${/upgrade/i.test(r.action) ? "up" : /downgrade/i.test(r.action) ? "down" : ""}"><span><b>${esc(r.symbol)}</b> ${esc(r.action)}${r.from || r.to ? `: ${esc(r.from || "—")} → ${esc(r.to || "—")}` : ""}</span><span class="meta">${esc(r.firm)} · ${esc(fmtShort(r.date))}${r.name ? ` · ${esc(r.name)}` : ""}</span></li>`).join("")}</ul></div>` : "";
+    const fil = t.filings?.length ? `<div class="today-sub"><h3>SEC 8-K filings</h3><ul class="today-list">${t.filings.map((f) => `<li><span>${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">` : ""}<b>${esc(f.symbol)}</b> filed an 8-K${f.results ? " with financial statements (usually results)" : ""}${f.url ? "</a>" : ""}</span><span class="meta">${esc(fmtShort(f.date))}${f.name ? ` · ${esc(f.name)}` : ""}</span></li>`).join("")}</ul></div>` : "";
+    const item = (n) => `<li><div class="t">${n.url ? `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>` : esc(n.title)}</div>${n.summary ? `<div class="small">${esc(n.summary)}</div>` : ""}<span class="meta">${[n.symbol, n.source, fmtShort(n.date)].filter(Boolean).map(esc).join(" · ")}</span></li>`;
+    const news = t.news?.length ? `<div class="today-sub"><h3>Headlines (${t.news.length})</h3><ul class="today-list">${t.news.slice(0, 15).map(item).join("")}</ul>${t.news.length > 15 ? `<details class="inner"><summary class="small">All ${t.news.length} headlines</summary><ul class="today-list">${t.news.slice(15).map(item).join("")}</ul></details>` : ""}</div>` : `<div class="small muted">No new company headlines since ${esc(fmtShort(t.since))}.</div>`;
+    const world = t.world?.length ? `<details class="inner"><summary class="small">World headlines (${t.world.length})</summary><ul class="today-list">${t.world.map(item).join("")}</ul></details>` : "";
+    return `<section class="panel" id="today"><div class="panel-head"><h2>Today</h2></div>${head}${chips}${sig}${movers}${earn}${rat}${fil}${news}${world}</section>`;
+  }
   function industryGroups(d) {
     const has = (id) => true;
     return [{ label: "Snapshot", items: [["overview", "Verdict & calls"]] },
+      ...(d.today?.date ? [{ label: "Today", items: [["today", "Today's moves & news"]] }] : []),
       { label: "Performance", items: [["performance", "Returns & times like this"]] },
       { label: "Plan & scores", items: [["plan", "Trade plan"], ["scores", "Scores"]] },
       { label: "Risk", items: [["risk", "Risk profile"]] },
@@ -13328,7 +13429,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     p.classList.toggle("is-folded", f);
     const b = p.querySelector(":scope > .panel-head .fold-btn"); if (b) { b.setAttribute("aria-expanded", String(!f)); b.setAttribute("aria-label", label(p, f)); b.title = f ? "Expand" : "Collapse"; }
   }
-  const LEAD = new Set(["performance", "overview", "co-returns", "co-lean", "co-snap", "fund-perf", "fund-snap", "bond-snap", "cmp-perf", "cmp-verdict"]);
+  const LEAD = new Set(["performance", "overview", "today", "co-returns", "co-lean", "co-snap", "fund-perf", "fund-snap", "bond-snap", "cmp-perf", "cmp-verdict"]);
   function dflt(p) {
     if (p.dataset.foldDefault) return p.dataset.foldDefault === "closed";
     const st = p.closest(".stream"); if (!st || LEAD.has(p.id)) return false;
