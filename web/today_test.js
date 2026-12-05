@@ -29,4 +29,9 @@ assert.strictEqual(t.earnings.length, 1); assert.ok(Math.abs(t.earnings[0].eps_s
 assert.deepStrictEqual(t.ratings.map((r) => [r.symbol, r.action, r.from, r.to]), [["A", "upgrade", "Hold", "Buy"]], "rating changes, not maintained ratings");
 assert.deepStrictEqual(t.signals, ["A moved"]);
 assert.deepStrictEqual(t.counts, { companies: 2, news: 1, filings: 1, earnings: 1, ratings: 1 });
+// The weekend rule: only real events for industries already looked at with the last session; one whose analysis hasn't
+// seen that session yet is read as on a weekday.
+{ const rows = [{ name: "Seen", strength: 1, score: 3, looked: true }, { name: "Behind", strength: 1, score: 2, looked: false }, { name: "Event", strength: 2, score: 9, looked: true }, { name: "Quiet", strength: 0, score: 0, looked: false }];
+  assert.deepStrictEqual(Object.keys(D.allot(rows, Infinity, { weekend: true }).plans).sort(), ["Behind", "Event"]);
+  assert.deepStrictEqual(Object.keys(D.allot(rows, Infinity).plans).sort(), ["Behind", "Event", "Seen"]); }
 console.log("today tests passed");

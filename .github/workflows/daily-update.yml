@@ -32,7 +32,7 @@ on:
         required: false
         default: ""
       budget:
-        description: "Most to spend on Claude per sector today, in US dollars (empty = no limit)"
+        description: "Most to spend on Claude per sector today, in US dollars; set by hand, it replaces the monthly share too (empty = the usual stop)"
         required: false
         default: ""
       shock:
@@ -170,7 +170,8 @@ jobs:
           CLAUDE_MODEL_LEAD: ${{ vars.CLAUDE_MODEL_DAILY_LEAD || 'claude-opus-5-5' }}
           # No monthly cap for the passes and for industries named by hand. (Written as "not X and budget or empty": in
           # GitHub's expressions an empty string counts as false, so "X and empty or budget" always gave the budget.)
-          JOB_MONTH_BUDGET: ${{ !(inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh || inputs.industries) && matrix.budget || '' }}
+          # A spending stop set by hand (budget) replaces the monthly share too: that run's money is what was asked.
+          JOB_MONTH_BUDGET: ${{ !(inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh || inputs.industries || inputs.budget) && matrix.budget || '' }}
           JOB_SHOCK: ${{ inputs.shock }}
           JOB_BACKFILL: ${{ inputs.backfill && '1' || '' }}
           JOB_LEAN: ${{ (inputs.lean || inputs.lean_missing) && '1' || '' }}
