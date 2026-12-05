@@ -1,0 +1,120 @@
+# Industry Scorer: the daily fetch (code only, no Claude).
+#
+# Every day after the US close, for every sector in the "exports" branch and every finished industry in it:
+#   - the top 50 companies (fewer where the industry has fewer) rebuilt from FMP, with today's prices, returns,
+#     estimates and positioning;
+#   - every new headline and press release (FMP and EODHD), the SEC's 8-K filings, rating changes for the 20 largest,
+#     and earnings reports;
+#   - saved as the industry's "Today" digest, with the signals since the last analysis update.
+# The analysis itself isn't touched: no section is rewritten and no Claude call is made (the spending stop is $0.50 so
+# a slip can't spend). The updated sectors go back to the exports branch; the page's copy task brings them in.
+# It shares each sector's queue with the daily update and the repairs, so they never overwrite each other.
+name: Daily fetch
+run-name: ${{ inputs.sector && format('Daily fetch of {0}', inputs.sector) || 'Daily fetch (every sector)' }}
+
+on:
+  schedule:
+    - cron: "40 21 * * *" # every day, 4:40 PM New York in winter (5:40 PM in summer), after the close
+  workflow_dispatch:
+    inputs:
+      sector:
+        description: "Only this sector (empty = every sector)"
+        required: false
+        default: ""
+      industries:
+        description: "Only these industries, separated by semicolons (empty = every finished one)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write # to save the updated sectors in the exports branch
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      sectors: ${{ steps.p.outputs.sectors }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: p
+        env:
+          ONLY: ${{ inputs.sector }}
+          BACKFILL: "1" # no monthly budget: this pass makes no Claude calls
+        run: |
+          mkdir -p exp/runs
+          if git fetch -q origin exports 2>/dev/null; then for f in $(git ls-tree --name-only FETCH_HEAD runs/); do git show "FETCH_HEAD:$f" > "exp/$f"; done; fi
+          echo "sectors=$(node runner/daily-plan.mjs exp)" >> "$GITHUB_OUTPUT"
+
+  fetch:
+    needs: plan
+    if: needs.plan.outputs.sectors != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.sectors) }}
+    concurrency:
+      group: sector-${{ matrix.sector }}
+      cancel-in-progress: false
+    env:
+      SECTOR: ${{ matrix.sector }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: slug
+        run: echo "slug=$(echo "$SECTOR" | tr '[:upper:]' '[:lower:]' | sed -e 's/&/and/g' -e 's/[^a-z0-9]\+/-/g' -e 's/^-//' -e 's/-$//')" >> "$GITHUB_OUTPUT"
+      - name: Stagger the start
+        if: strategy.job-index > 0
+        env:
+          INDEX: ${{ strategy.job-index }}
+        run: sleep $(( (INDEX % 4) * 60 ))
+      - name: Get the sector's saved runs
+        env:
+          SLUG: ${{ steps.slug.outputs.slug }}
+        run: |
+          mkdir -p base
+          git fetch -q origin exports && git show "FETCH_HEAD:runs/$SLUG.json.gz" > base/checkpoint.json.gz
+      - name: Install
+        working-directory: runner
+        run: npm install --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: runner
+        run: npx playwright install --with-deps chromium
+      - name: Daily fetch of ${{ matrix.sector }}
+        working-directory: runner
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FMP_MCP_URL: ${{ secrets.FMP_MCP_URL }}
+          EODHD_MCP_URL: ${{ secrets.EODHD_MCP_URL }}
+          FMP_MCP_HEADERS: ${{ secrets.FMP_MCP_HEADERS }}
+          EODHD_MCP_HEADERS: ${{ secrets.EODHD_MCP_HEADERS }}
+          JOB_FMP_GAP_MS: ${{ vars.FMP_GAP_MS || '230' }}
+          JOB_DAILY_INDUSTRIES: ${{ vars.FETCH_INDUSTRIES || '6' }}
+          JOB_FETCH: "1"
+          JOB_DAILY_ONLY: ${{ inputs.industries }}
+          CLAUDE_BUDGET_USD: "0.5"
+        run: |
+          set +e
+          node run.mjs --daily --sector "$SECTOR" --resume ../base/checkpoint.json.gz --out ../out --deadline-min 170
+          code=$?
+          if [ $code -eq 75 ]; then exit 0; fi
+          exit $code
+      - name: Keep the updated sector in the exports branch
+        if: always() && hashFiles('out/checkpoint.json.gz') != ''
+        env:
+          SLUG: ${{ steps.slug.outputs.slug }}
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          for i in 1 2 3 4 5 6; do
+            rm -rf ex-wt; git fetch -q origin exports && git worktree add -q ex-wt FETCH_HEAD
+            mkdir -p ex-wt/runs && cp out/checkpoint.json.gz "ex-wt/runs/$SLUG.json.gz"
+            (cd ex-wt && git add runs && { git diff --cached --quiet || git commit -qm "Daily fetch: $SECTOR (run ${{ github.run_id }})"; } && git push -q origin HEAD:refs/heads/exports) && break
+            git worktree remove --force ex-wt; sleep $((RANDOM % 20 + 5))
+          done
