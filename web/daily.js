@@ -304,13 +304,14 @@ Reply with ONLY this JSON: {"material": true or false, "horizons": ["the horizon
   }
   /**
    * Who gets Claude today within the day's money: real events first (the lead model), then the rest (the balanced
-   * model), biggest first; what doesn't fit waits for a later day. rows: [{name, strength, score, leanDue}];
-   * budget: dollars (Infinity = no limit); weekend: only real events. Returns {plans: {name: "lead"|"complex"},
+   * model), biggest first; what doesn't fit waits for a later day. rows: [{name, strength, score, leanDue, looked}];
+   * budget: dollars (Infinity = no limit); weekend: only real events, for industries already looked at with the last
+   * session's data (looked); one whose analysis hasn't seen that session yet is read as on a weekday. Returns {plans: {name: "lead"|"complex"},
    * held: [name], left: dollars still unspent}.
    */
   function allot(rows, budget, { weekend = false } = {}) {
     const plans = {}, held = []; let left = budget;
-    const ranked = rows.filter((r) => r.strength > 0 && (!weekend || r.strength >= 2)).sort((a, b) => b.strength - a.strength || b.score - a.score);
+    const ranked = rows.filter((r) => r.strength > 0 && (!weekend || r.strength >= 2 || r.looked === false)).sort((a, b) => b.strength - a.strength || b.score - a.score);
     for (const r of ranked) {
       const tier = r.strength >= 2 ? "lead" : "complex", cost = (tier === "lead" ? COST.update_lead : COST.update) + 0.3 * COST.repair + (r.leanDue ? COST.lean : 0);
       if (left >= cost) { plans[r.name] = tier; left -= cost; } else held.push(r.name);
