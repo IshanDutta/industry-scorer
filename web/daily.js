@@ -25,9 +25,17 @@
   const legacyCalls = (res) => HZ.some((h) => { const x = res?.horizons?.[h]; return x && (!Calls.LEVELS.includes(x.call) || !isNum(x.conviction)); });
 
   /** What we keep from the last update to compare against. rec: the saved industry run. */
-  function prevState(rec) {
+  function prevState(rec, { fetch = false } = {}) {
     const d = rec?.industry || {}, ag = rec?.agent || {}, res = ag.result || {};
     const idx = d.index || {}, n = (idx.dates || []).length;
+    // The daily fetch refreshes prices without touching the analysis: it keeps the analysis's own as-of date and prices
+    // in d.base, so the next analysis update still compares with what the analysis last saw. fetch: compare with the
+    // last fetch instead (for the day's "Today" digest).
+    const plain = () => prevState({ ...rec, industry: { ...d, base: null, today: null } });
+    if (d.base && !fetch) return { ...plain(), as_of: d.base.as_of, cons: d.base.cons || {} };
+    if (fetch && d.today?.to) return { ...plain(), as_of: d.today.to,
+      items: [...(rec?.research?.items || []).map((i) => lc(i.title).slice(0, 90)), ...(d.today.news || []).map((i) => lc(i.title).slice(0, 90))],
+      filings: [...(res.daily?.filings || []), ...(d.today.filings || []).map((f) => f.url)] };
     return {
       as_of: res.daily?.as_of || (n ? idx.dates[n - 1] : d.as_of) || ag.as_of || null,
       updated: res.daily?.date || ag.as_of || null,
@@ -118,6 +126,37 @@
     return { since, to, days, move, spy, z, sigma, movers, news: fresh, world, outcome, filings, shock: cur.shock || "", macro, passed, ahead, revisions, sentiment, rsi, triggers: [...new Set(triggers)].slice(0, 10) };
   }
   function addDays(d, k) { const t = new Date(String(d).slice(0, 10) + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + k); return t.toISOString().slice(0, 10); }
+
+  /**
+   * The day for the "Today" section (code only, no Claude): every top-50 company's move, every new headline, 8-K
+   * filing, rating change and earnings report since the last fetch, and the signals since the last analysis update.
+   * prev: Daily.prevState(rec, {fetch: true}); cur: {doc, pack, world, filings, earnings: FMP earnings-calendar rows,
+   * grades: {symbol: FMP grade actions}, spy}; signals: Daily.deltas(base, ...).triggers.
+   */
+  function todayDigest(prev, cur, today, signals = []) {
+    const x = deltas(prev, { ...cur, calendar: null }, today), d = cur.doc || {}, since = x.since;
+    const cons = d.constituents || [], nameOf = Object.fromEntries(cons.map((c) => [c.symbol, c.name])), inTop = new Set(cons.map((c) => c.symbol));
+    const moves = cons.map((c) => { const p0 = prev.cons[c.symbol], p1 = num(c.px); return { symbol: c.symbol, name: c.name, weight: num(c.weight), px: p1, ret: p0 > 0 && p1 > 0 ? p1 / p0 - 1 : NaN }; })
+      .sort((a, b) => (isNum(b.ret) ? Math.abs(b.ret) : -1) - (isNum(a.ret) ? Math.abs(a.ret) : -1));
+    const seen = new Set(prev.items), tkey = (t) => lc(t).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 70), dup = new Set();
+    const news = (cur.pack?.items || []).filter((i) => i.title && ["N", "P", "E", "M"].includes(i.kind) && !seen.has(lc(i.title).slice(0, 90)) && (!i.date || i.date >= since))
+      .filter((i) => { const k = tkey(i.title); if (dup.has(k)) return false; dup.add(k); return true; })
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 150)
+      .map((i) => ({ kind: i.kind, date: i.date || "", source: i.source || "", symbol: i.symbol || "", title: trim(i.title, 240), summary: trim(i.summary, 400), url: i.url || "", ...(isNum(num(i.sentiment)) ? { sentiment: num(i.sentiment) } : {}) }));
+    const seenF = new Set(prev.filings || []);
+    const filings = (cur.filings || []).filter((f) => inTop.has(f.symbol) && String(f.filingDate || "").slice(0, 10) >= since && !seenF.has(f.finalLink || f.link))
+      .sort((a, b) => String(b.acceptedDate || b.filingDate).localeCompare(String(a.acceptedDate || a.filingDate))).slice(0, 40)
+      .map((f) => ({ date: String(f.filingDate || "").slice(0, 10), symbol: f.symbol, name: nameOf[f.symbol] || "", results: !!f.hasFinancials, url: f.finalLink || f.link || "" }));
+    const earnings = (cur.earnings || []).filter((e) => inTop.has(e.symbol) && String(e.date || "") > since && String(e.date || "") <= today && (isNum(num(e.epsActual)) || isNum(num(e.revenueActual))))
+      .map((e) => { const ea = num(e.epsActual), ee = num(e.epsEstimated), ra = num(e.revenueActual), re = num(e.revenueEstimated);
+        return { symbol: e.symbol, name: nameOf[e.symbol] || "", date: e.date, eps: isNum(ea) ? ea : null, eps_est: isNum(ee) ? ee : null, rev: isNum(ra) ? ra : null, rev_est: isNum(re) ? re : null,
+          eps_surprise: isNum(ea) && isNum(ee) && ee !== 0 ? (ea - ee) / Math.abs(ee) : null, rev_surprise: isNum(ra) && isNum(re) && re ? ra / re - 1 : null }; });
+    const ratings = Object.entries(cur.grades || {}).flatMap(([sym, rows]) => (rows || []).filter((g) => String(g.date || "") > since && String(g.date || "") <= today && g.action && g.action !== "maintain")
+      .map((g) => ({ symbol: sym, name: nameOf[sym] || "", date: g.date, firm: g.gradingCompany || "", action: g.action, from: g.previousGrade || "", to: g.newGrade || "" })))
+      .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
+    return { date: today, since, to: x.to, move: x.move, spy: x.spy, z: x.z, sigma: x.sigma, moves, news, world: x.world.slice(0, 10).map(({ id, ...w }) => w), filings, earnings, ratings,
+      signals: (signals || []).slice(0, 10), counts: { companies: cons.length, news: news.length, filings: filings.length, earnings: earnings.length, ratings: ratings.length } };
+  }
 
   /** The deltas as prompt text (D-IDs for new headlines, I-IDs for macro rows). */
   function deltaText(x) {
@@ -514,7 +553,7 @@ Reply with ONLY this JSON:
   }
   const prev_filings = (res) => res?.daily?.filings || [];
 
-  const Daily = { prevState, deltas, deltaText, triagePrompt, updatePrompt, apply, HZ, SECTIONS, sectionBrief, pickSections, plan, dayBudget, borrowCap, bigDay, COST, strength, allot, scoreOf, drift, DRIFT, analysisOf, mergeAnalysis, scorecardText };
+  const Daily = { prevState, deltas, todayDigest, deltaText, triagePrompt, updatePrompt, apply, HZ, SECTIONS, sectionBrief, pickSections, plan, dayBudget, borrowCap, bigDay, COST, strength, allot, scoreOf, drift, DRIFT, analysisOf, mergeAnalysis, scorecardText };
   if (typeof module !== "undefined" && module.exports) module.exports = Daily;
   else root.Daily = Daily;
 })(typeof window !== "undefined" ? window : globalThis);
