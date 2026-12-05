@@ -20839,17 +20839,22 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   // ------------------------------------------------------------- render: regulatory bodies that matter
   const SEV_CLS = { high: "neg", medium: "warn", low: "neu" };
   const STATUS_LABEL = { in_force: "in force", proposed: "proposed", rescinded: "rescinded", pending: "pending" };
+  // The fact-check shows only what a source backs: claims verified word for word, and claims corrected to match their
+  // source. Removed claims, legal background and the analyst's own reasoning aren't listed (the owner wants verified
+  // sources only); the summary counts only the verified and corrected ones.
   function fcLine(f, extra = "") {
     if (!f) return "";
     if (f.pending) return `<span class="fc pend">Fact-check didn't run: ${f.pending} numeric claim${f.pending === 1 ? "" : "s"} held back${extra}</span>`;
-    return `<span class="fc">Fact-check: ${f.checked} claims · ${f.verified} verified · ${f.corrected} corrected${f.background ? ` · ${f.background} legal background` : ""}${f.analysis ? ` · ${f.analysis} kept as analysis` : ""} · ${f.removed} removed</span>`;
+    const ok = (f.verified || 0) + (f.corrected || 0);
+    return ok ? `<span class="fc">Fact-check: ${f.verified} verified against sources${f.corrected ? ` · ${f.corrected} corrected to match their source` : ""}</span>` : "";
   }
   function fcLog(checks) {
-    if (!checks?.length) return "";
-    const lab = { verified: ["verified", "pos"], corrected: ["corrected", "warn"], background: ["legal background, not source-verified", "neu"], analysis: ["the analyst's reasoning, kept (not a sourced fact)", "neu"], unsupported: ["removed", "neg"] };
-    return `<details class="inner"><summary class="small">Fact-check log (${checks.length})</summary><ul class="fclog">${checks.map((c) => { const [l, k] = lab[c.label] || lab.unsupported; const it = IDX[c.source];
+    const shown = (checks || []).filter((c) => c.label === "verified" || c.label === "corrected");
+    if (!shown.length) return "";
+    const lab = { verified: ["verified", "pos"], corrected: ["corrected", "warn"] };
+    return `<details class="inner"><summary class="small">Verified sources (${shown.length})</summary><ul class="fclog">${shown.map((c) => { const [l, k] = lab[c.label]; const it = IDX[c.source];
       const link = c.quote && it?.url ? `<a href="${esc(it.url)}#:~:text=${encodeURIComponent(c.quote.split(/\s+/).slice(0, 10).join(" "))}" target="_blank" rel="noopener noreferrer">“${esc(c.quote)}”</a> ${citeOne(c.source)}` : c.quote ? `“${esc(c.quote)}” ${citeOne(c.source)}` : "";
-      return `<li><span class="pill ${k}">${l}</span> <span class="${c.label === "unsupported" ? "struck" : ""}">${esc(c.text)}</span>${c.fix ? `<div class="small">→ ${rich(c.fix)}</div>` : ""}${link ? `<div class="small muted">${link}</div>` : ""}</li>`; }).join("")}</ul></details>`;
+      return `<li><span class="pill ${k}">${l}</span> ${esc(c.label === "corrected" && c.fix ? "" : c.text)}${c.fix ? `${c.label === "corrected" ? "" : `<div class="small">→ `}${rich(c.fix)}${c.label === "corrected" ? "" : "</div>"}` : ""}${link ? `<div class="small muted">${link}</div>` : ""}</li>`; }).join("")}</ul></details>`;
   }
   function ruleCard(r, i) {
     const sec = (label, body) => (body ? `<div class="rsec"><div class="subhead">${label}</div>${body}</div>` : "");
@@ -20876,7 +20881,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (doc?.book) {
       for (const x of doc.sources || []) IDX[x.id] = { ...x, kind: "R" };
       const f = doc.fact_check;
-      return `<div class="book"><div class="book-head"><span class="small"><b>Rule book</b> · ${doc.book.rules.length} instruments · built ${esc(ago(doc.built_at))} from ${(doc.sources || []).length + (doc.reused || []).length} sources · ${fcLine(f)}</span>
+      return `<div class="book"><div class="book-head"><span class="small"><b>Rule book</b> · ${doc.book.rules.length} instruments · built ${esc(ago(doc.built_at))} from ${(doc.sources || []).length + (doc.reused || []).length} sources${fcLine(f) ? ` · ${fcLine(f)}` : ""}</span>
           <span class="actions">${f?.pending && doc.raw ? `<button class="sm" data-reg-recheck="${esc(key)}" ${can ? "" : "disabled"}>Run the fact-check</button>` : ""}<button class="sm" data-reg-build="${esc(key)}" ${can ? "" : "disabled"}>Rebuild</button></span></div>
         ${doc.book.rules.map(ruleCard).join("")}${fcLog(doc.checks)}</div>`;
     }
@@ -20896,7 +20901,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     const v = rep(d.name, "regverdict");
     if (!v?.result) return "";
     const x = v.result;
-    return `<div class="callout verdict-card"><div class="callout-head"><span class="eyebrow">Overall regulatory verdict</span><span class="pill ${x.stance === "headwind" ? "neg" : x.stance === "tailwind" ? "pos" : "neu"}">${esc(x.stance)}</span><span class="pill ${SEV_CLS[x.intensity] || "neu"}">${esc(x.intensity)} intensity</span><span class="small muted">${v.books} of ${v.bodies} rule books · ${esc(ago(v.run_at))} · ${fcLine(v.fact_check)}</span></div>
+    return `<div class="callout verdict-card"><div class="callout-head"><span class="eyebrow">Overall regulatory verdict</span><span class="pill ${x.stance === "headwind" ? "neg" : x.stance === "tailwind" ? "pos" : "neu"}">${esc(x.stance)}</span><span class="pill ${SEV_CLS[x.intensity] || "neu"}">${esc(x.intensity)} intensity</span><span class="small muted">${v.books} of ${v.bodies} rule books · ${esc(ago(v.run_at))}${fcLine(v.fact_check) ? ` · ${fcLine(v.fact_check)}` : ""}</span></div>
       ${x.headline ? `<b class="headline">${rich(x.headline)}</b>` : ""}${para("", x.summary)}
       ${x.most_material?.length ? `<div class="subhead">Most material rules</div><ul class="dlist">${x.most_material.map((m) => `<li><b>${esc(m.rule)}</b> <span class="muted">(${esc(m.body)})</span> — ${rich(m.why)} ${cites(m.evidence)}</li>`).join("")}</ul>` : ""}
       ${x.timeline?.length ? `<div class="subhead">Regulatory timeline</div><ul class="timeline">${x.timeline.map((t) => `<li><span class="mono small">${esc(t.date)}</span> ${rich(t.event)} <span class="muted small">${esc(t.body)}</span> ${cites(t.evidence)}</li>`).join("")}</ul>` : ""}
