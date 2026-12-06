@@ -65,6 +65,7 @@ const json = (s) => { if (!s) return {}; try { return JSON.parse(s); } catch { c
 const readMaybeGz = (p) => { const b = readFileSync(p); return JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b).toString("utf8")); };
 const writeGz = (p, obj) => { writeFileSync(p, gzipSync(Buffer.from(JSON.stringify(obj)))); return p; };
 const setOutput = (k, v) => { if (env.GITHUB_OUTPUT) writeFileSync(env.GITHUB_OUTPUT, `${k}=${v}\n`, { flag: "a" }); };
+const r4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
 const summary = (md) => { if (env.GITHUB_STEP_SUMMARY) writeFileSync(env.GITHUB_STEP_SUMMARY, md + "\n", { flag: "a" }); };
 
 async function main() {
@@ -186,6 +187,8 @@ async function main() {
     const st = await page.evaluate(() => window.__industryScorer.status());
     const line = `${st.phase || "-"} · ${st.label || ""}${st.working.length ? ` · working on: ${st.working.join(", ")}` : ""} · ${st.calls ?? 0} Claude calls · $${sampler.usage.usd.toFixed(2)}`;
     if (line !== last) { log(line); last = line; }
+    // Live progress for the admin panel (the workflow copies this file to the status branch every few minutes).
+    try { writeFileSync(join(outDir, "live.json"), JSON.stringify({ sector, run_id: env.GITHUB_RUN_ID || null, started: new Date(sampler.t0).toISOString(), at: new Date().toISOString(), phase: st.phase || "", label: st.label || "", working: st.working || [], calls: st.calls ?? 0, usd: r4(sampler.usage.usd - sampler.usdAtStart) })); } catch {}
     if (!st.busy) break;
     if (Date.now() - lastSave > 20 * 60000) { lastSave = Date.now(); await saveCheckpoint("every 20 minutes"); }
     if (!stopped && Date.now() > deadline) {
@@ -210,7 +213,25 @@ async function main() {
   if (full) writeGz(join(outDir, "checkpoint.json.gz"), { ...full, sampler: sampler.state(), library });
   cost.by_step = Object.fromEntries(Object.entries(sampler.byStep).sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) => [k, { ...v, usd: Math.round(v.usd * 100) / 100 }]));
   cost.reuse = status.reuse || null;
+  cost.by_industry = Object.fromEntries(Object.entries(sampler.byIndustry).sort((a, b) => b[1].usd - a[1].usd).map(([k, v]) => [k, { usd: r4(v.usd), requests: v.requests, steps: Object.fromEntries(Object.entries(v.steps).sort((a, b) => b[1] - a[1]).map(([sk, sv]) => [sk, r4(sv)])) }]));
   writeFileSync(join(outDir, "cost.json"), JSON.stringify(cost, null, 2));
+  // The ledger entry: what this run did and what it cost, for the admin panel (the workflow copies it to the status branch).
+  {
+    const dd = daily ? rec.daily || {} : {};
+    const kind = env.JOB_FETCH === "1" ? "fetch" : env.JOB_WINDOWS === "1" ? "times" : env.JOB_REPAIR === "1" ? "repair" : env.JOB_REFRESH === "1" ? "refresh" : env.JOB_LEAN === "1" ? "calls"
+      : env.JOB_BACKFILL === "1" ? "history" : env.JOB_ASKED === "1" ? "asked" : daily ? "daily" : "sector";
+    const ledger = { v: 1, sector, kind, date: new Date().toISOString().slice(0, 10), at: new Date().toISOString(), run_id: env.GITHUB_RUN_ID || null, attempt: env.GITHUB_RUN_ATTEMPT || null,
+      url: env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null, trial: env.JOB_TRIAL === "1",
+      usd: cost.session_usd, requests: sampler.usage.requests - sampler.requestsAtStart, mode: cost.mode, finished: !outOfTime && !sampler.fatal, stopped: sampler.fatal ? sampler.fatal.message : outOfTime ? "out of time" : null,
+      by_step: cost.by_step, by_industry: cost.by_industry,
+      ...(daily && kind === "daily" ? { day: { date: dd.date || null, revised: dd.revised || [], quiet: dd.quiet || [], failed: dd.failed || [], sections: dd.sections || [], sections_failed: dd.sections_failed || [],
+        cooled: dd.cooled || [], held: dd.held || [], held_updates: dd.held_updates || [], updated: dd.analyses_updated || 0, big_day: dd.big_day || "", weekend: !!dd.weekend, day_money: dd.day_money ?? null,
+        // Why each revised industry changed: its own note from today (whole rewrite or update, the sections and their reasons).
+        notes: Object.fromEntries((dd.revised || []).map((n) => { let r = results?.records?.["run:" + slug(n)]; try { if (typeof r === "string") r = JSON.parse(r); } catch { r = null; }
+          const x = r?.agent?.result?.daily; return [n, x && x.date === dd.date ? { via: x.via || null, material: x.material ?? null, headline: String(x.headline || "").slice(0, 700),
+            sections: (x.sections || []).map((q) => ({ label: q.label || q.key || "", why: String(q.why || "").slice(0, 500), by: q.by || null })) } : null]; }).filter(([, v]) => v)) } } : {}) };
+    writeFileSync(join(outDir, "ledger.json"), JSON.stringify(ledger));
+  }
 
   const done = rec.done?.H?.length || 0, total = (rec.names || []).filter((n) => !rec.skip?.[n]).length;
   const finished = !!rec.finished_at;

@@ -34,4 +34,11 @@ assert.deepStrictEqual(t.counts, { companies: 2, news: 1, filings: 1, earnings: 
 { const rows = [{ name: "Seen", strength: 1, score: 3, looked: true }, { name: "Behind", strength: 1, score: 2, looked: false }, { name: "Event", strength: 2, score: 9, looked: true }, { name: "Quiet", strength: 0, score: 0, looked: false }];
   assert.deepStrictEqual(Object.keys(D.allot(rows, Infinity, { weekend: true }).plans).sort(), ["Behind", "Event"]);
   assert.deepStrictEqual(Object.keys(D.allot(rows, Infinity).plans).sort(), ["Behind", "Event", "Seen"]); }
+// The cool-down: a full rewrite asked for by the news alone waits a week after the last one; what code finds never waits.
+{ const news = { key: "thesis", label: "The whole analysis rewritten from scratch", why: "an opinion piece", by: "news" }, code = { ...news, why: "the industry moved 9%", by: "code" }, kpi = { key: "kpi", label: "KPIs", why: "x", by: "news" };
+  let r = D.coolDown([news, kpi], { thesis: "2026-12-05" }, "2026-12-06");
+  assert.deepStrictEqual(r.keep.map((c) => c.key), ["kpi"]); assert.strictEqual(r.cooled[0].until, "2026-12-12");
+  r = D.coolDown([code], { thesis: "2026-12-05" }, "2026-12-06"); assert.strictEqual(r.keep.length, 1, "code's reasons never wait");
+  r = D.coolDown([news], { thesis: "2026-11-28" }, "2026-12-06"); assert.strictEqual(r.keep.length, 1, "8 days after: the news may ask for it");
+  r = D.coolDown([news], {}, "2026-12-06"); assert.strictEqual(r.keep.length, 1, "no full rewrite on record: nothing to wait for"); }
 console.log("today tests passed");

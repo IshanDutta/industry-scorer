@@ -286,6 +286,24 @@ Reply with ONLY this JSON: {"material": true or false, "horizons": ["the horizon
   }
 
   /**
+   * The cool-down: a full rewrite asked for by the news alone (the quick model, or its request held from an earlier day)
+   * waits until the last full rewrite is this many days old; the strategist's update still reads the news and patches
+   * the story meanwhile. What code finds (a 2.5x move, an important event, the drift guard, the rolling rewrite) is never
+   * held. lastDone: {thesis: date of the last full rewrite}. Returns {keep, cooled: [{key, label, why, last, until}]}.
+   */
+  const COOL = { thesis: 7 };
+  function coolDown(cands, lastDone = {}, today, cool = COOL) {
+    const keep = [], cooled = [];
+    for (const c of cands || []) {
+      const days = cool[c?.key], last = String(lastDone?.[c?.key] || "").slice(0, 10);
+      const age = last && today ? (Date.parse(today) - Date.parse(last)) / 864e5 : Infinity;
+      if (days && c.by !== "code" && c.by !== "rotation" && age < days) cooled.push({ key: c.key, label: c.label, why: c.why, last, until: new Date(Date.parse(last) + days * 864e5).toISOString().slice(0, 10) });
+      else keep.push(c);
+    }
+    return { keep, cooled };
+  }
+
+  /**
    * About what one rewrite costs at batch prices (Sonnet for the analysts, the lead tier for the whole analysis), to
    * plan a day's spending; the job's own meter is the real figure. A rule book costs this per regulator.
    */
@@ -554,7 +572,7 @@ Reply with ONLY this JSON:
   }
   const prev_filings = (res) => res?.daily?.filings || [];
 
-  const Daily = { prevState, deltas, todayDigest, deltaText, triagePrompt, updatePrompt, apply, HZ, SECTIONS, sectionBrief, pickSections, plan, dayBudget, borrowCap, bigDay, COST, strength, allot, scoreOf, drift, DRIFT, analysisOf, mergeAnalysis, scorecardText };
+  const Daily = { prevState, deltas, todayDigest, deltaText, triagePrompt, updatePrompt, apply, HZ, SECTIONS, sectionBrief, pickSections, coolDown, COOL, plan, dayBudget, borrowCap, bigDay, COST, strength, allot, scoreOf, drift, DRIFT, analysisOf, mergeAnalysis, scorecardText };
   if (typeof module !== "undefined" && module.exports) module.exports = Daily;
   else root.Daily = Daily;
 })(typeof window !== "undefined" ? window : globalThis);

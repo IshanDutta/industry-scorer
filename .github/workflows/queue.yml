@@ -21,7 +21,7 @@ on:
       action:
         description: "status = refresh; finish = generate everything still missing (every waiting industry, then Times like this, then the 1M-12M calls); calls = the 1M-12M calls now, for every industry without them; start = a new queue from a list; stop; resume; daily_on / daily_off = turn the daily updates on or off"
         type: choice
-        options: [status, finish, calls, start, stop, resume, daily_on, daily_off]
+        options: [status, finish, calls, start, stop, resume, daily_on, daily_off, trial]
         default: status
       sectors:
         description: "start: the sectors in order, each with its spending limit in dollars, e.g. Utilities:9, Energy:20"
@@ -106,6 +106,7 @@ jobs:
           QUEUE_SPEED: ${{ inputs.speed }}
           QUEUE_PARALLEL: ${{ inputs.parallel || '3' }}
           QUEUE_THEN_DAILY: ${{ inputs.then_daily }}
+          QUEUE_TRIAL_DAYS: ${{ vars.TRIAL_DAYS || '7' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}
           CREDIT_BALANCE_USD: ${{ vars.CREDIT_BALANCE_USD }}
@@ -114,4 +115,6 @@ jobs:
       - name: Save the status
         run: |
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
-          cd st && git add -A && { git diff --cached --quiet || git commit -qm "Status $(date -u +%FT%TZ)"; } && git push -q origin HEAD:refs/heads/status
+          cd st && git add -A && { git diff --cached --quiet || git commit -qm "Status $(date -u +%FT%TZ)"; }
+          # Runs write their costs and live progress to this branch too: on a clash, put this commit on top of theirs.
+          for i in 1 2 3 4 5; do git push -q origin HEAD:refs/heads/status && exit 0; git fetch -q origin status && git rebase -q FETCH_HEAD || { git rebase --abort; exit 1; }; sleep 3; done; exit 1
