@@ -103,7 +103,18 @@ export function stepCategory(step) {
     [/^kpi$/, "KPI and earnings-call analysts"], [/^team$/, "Trade map, customers & suppliers, regulation analysts"], [/^write$/, "Macro strategist, regulatory verdict, lead strategist"],
     [/^shared$/, "Shared research (other)"], [/^macro$/, "Macro planner"], [/^scout$/, "World-events scout"]];
   for (const [re, name] of rules) if (re.test(s)) return name;
+  const br = s.match(/^((?:Analyst|Lead strategist) \([^)]*\))/); if (br) return br[1].slice(0, 80); // the daily update's section and full rewrites
   return s ? s.replace(/:.*$/, "").slice(0, 60) : "Other";
+}
+
+/**
+ * The industry a call was for, from the page's step label ("Daily update: Railroads", "Analyst (KPIs): Railroads"):
+ * what follows the last ": ", once a retry's "(asked again: ...)" note is taken off. "" for shared work.
+ */
+export function industryOf(step) {
+  const s = String(step || "").replace(/\s*\(asked again[^)]*\)\s*$/, "");
+  const i = s.lastIndexOf(": ");
+  return i > 0 ? s.slice(i + 2).trim() : "";
 }
 
 export class Sampler {
@@ -127,6 +138,7 @@ export class Sampler {
     this.cancelled = new Set();
     this.params = new Map();    // request hash -> params, while sent and not settled (to resend once)
     this.byStep = {}; this.stepOf = new Map();
+    this.byIndustry = {}; this.labelOf = new Map(); // this session's cost per industry, and per step within it
     this.usage = { requests: 0, cached_results: 0, input: 0, output: 0, cacheWrite: 0, cacheRead: 0, usd: 0, batches: 0, resent: 0, direct_requests: 0 };
     this.fatal = null;
     this.budgetUsd = Math.max(0, Number(budgetUsd) || 0); this.usdAtStart = 0; this.requestsAtStart = 0;
@@ -230,7 +242,7 @@ export class Sampler {
     const key = hash(params);
     const cat = stepCategory(step);
     if (this.done.has(key)) { this.usage.cached_results++; (this.byStep[cat] ||= { usd: 0, requests: 0, reused: 0 }).reused++; return this.done.get(key); }
-    if (!this.stepOf.has(key)) this.stepOf.set(key, cat);
+    if (!this.stepOf.has(key)) { this.stepOf.set(key, cat); this.labelOf.set(key, String(step || "")); }
     // Spending cap for this session: stop before it, never after (the run saves a checkpoint to continue later).
     if (this.budgetUsd && this.committed() >= this.budgetUsd) {
       if (!this.fatal) { this.fatal = { code: "rate_limited", message: `Spending cap reached: this run has used about $${(this.usage.usd - this.usdAtStart).toFixed(2)} of its $${this.budgetUsd} limit`, budget: true }; this.log("[claude] " + this.fatal.message); }
@@ -260,8 +272,10 @@ export class Sampler {
     this.usage.saved = (this.usage.saved || 0) + f * ((u.cache_read_input_tokens || 0) * (p.input - p.cacheRead)) / 1e6;
     this.usage.usd += usd;
     const s = (this.byStep[this.stepOf.get(key) || "Other"] ||= { usd: 0, requests: 0, reused: 0 }); s.usd += usd; s.requests++;
+    const ind = industryOf(this.labelOf.get(key)) || "(shared)", bi = (this.byIndustry[ind] ||= { usd: 0, requests: 0, steps: {} });
+    bi.usd += usd; bi.requests++; const sk = this.stepOf.get(key) || "Other"; bi.steps[sk] = (bi.steps[sk] || 0) + usd;
     if (this.logCalls) this.log(`[claude] ${this.stepOf.get(key) || "Other"}: in ${u.input_tokens || 0}, cache read ${u.cache_read_input_tokens || 0}, cache write ${u.cache_creation_input_tokens || 0}, out ${u.output_tokens || 0} (thinking included) · $${usd.toFixed(3)}${ms ? ` · ${Math.round(ms / 1000)}s` : ""}`);
-    this.stepOf.delete(key);
+    this.stepOf.delete(key); this.labelOf.delete(key);
   }
   headers() { return { "x-api-key": this.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" }; }
 

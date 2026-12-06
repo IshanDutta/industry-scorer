@@ -37,6 +37,10 @@ const named = String(env.INDUSTRIES || "").split(";").map((x) => x.trim()).filte
 // "*" (a sector's Update button): every industry of the sector, so the stop counts them all.
 const askedAll = !backfill && String(env.INDUSTRIES || "").trim() === "*";
 const asked = askedAll ? 1 : named; // > 0: a stop of $3 an industry plus $1 (never less than the pass's usual stop)
-const out = rows.filter((x) => !only.length || only.includes(x.sector)).map((x) => { const b = total && !backfill ? Math.round((total * x.n / all) * 100) / 100 : 0;
+// The daily-check trial (TRIAL=1): no monthly share, so the week shows what the checks really cost; each sector's day
+// has only a runaway stop of $1.50 an industry plus $2 (a full rewrite is about $2, and most industries are quiet).
+const trial = env.TRIAL === "1" && !backfill;
+const out = rows.filter((x) => !only.length || only.includes(x.sector)).map((x) => { if (trial) return { sector: x.sector, budget: "", safety: String(Math.round((2 + 1.5 * x.n) * 100) / 100) };
+  const b = total && !backfill ? Math.round((total * x.n / all) * 100) / 100 : 0;
   return { sector: x.sector, budget: b ? String(b) : "", safety: lean ? String(Math.round((1 + 0.15 * (env.LEAN_MISSING === "1" ? x.lacking : x.n)) * 100) / 100) : backfill ? String(Math.max(Math.round((1 + 0.2 * x.n) * 100) / 100, named ? 1 + 3 * named : 0)) : asked ? String(Math.max(Math.round((1 + 3 * (askedAll ? x.n : asked)) * 100) / 100, b ? Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100 : 0)) : b ? String(Math.round((3.2 * b / days + 0.03 * x.n) * 100) / 100) : "" }; });
 process.stdout.write(JSON.stringify(out));

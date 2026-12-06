@@ -21,6 +21,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { readLedger, readLive, tables as ledgerTables } from "./lib/ledger.mjs";
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, x, i, all) => (x.startsWith("--") ? [...a, [x.slice(2), all[i + 1]]] : a), []));
 const env = process.env;
@@ -138,8 +139,18 @@ if (action === "start") {
 // Daily updates on or off (control.json in the status branch; the daily update and the market alarm read it).
 const cPath = join(statusDir, "control.json");
 const control = readJson(cPath, {}) || {};
-if (action === "daily_off") { control.daily_paused = true; control.daily_changed_at = now; log.push("Daily updates turned off."); }
-if (action === "daily_on") { control.daily_paused = false; control.daily_changed_at = now; log.push("Daily updates turned on."); }
+const trialOn = () => control.daily_trial && !control.daily_trial.ended_at;
+if (action === "daily_off") { control.daily_paused = true; control.daily_changed_at = now; if (trialOn()) control.daily_trial.ended_at = now; log.push("Daily updates turned off."); }
+if (action === "daily_on") { control.daily_paused = false; control.daily_changed_at = now; if (trialOn()) control.daily_trial.ended_at = now; log.push("Daily updates turned on (every day, no end date)."); }
+// The daily-check trial: the daily update runs every day after the daily fetch for TRIAL_DAYS days (default 7), with
+// no monthly share (each sector only has a runaway stop), so the admin panel shows what the checks really cost.
+if (action === "trial") {
+  const d = now.slice(0, 10), days = Math.max(1, Math.min(31, Number(env.QUEUE_TRIAL_DAYS) || 7));
+  control.daily_trial = { start: d, until: new Date(Date.parse(d + "T00:00:00Z") + (days - 1) * 864e5).toISOString().slice(0, 10), started_at: now, days };
+  control.daily_paused = false; control.daily_changed_at = now; log.push(`Daily-check trial started: the daily update runs every day through ${control.daily_trial.until}.`);
+}
+// A trial past its last day turns daily updates off by itself (the admin panel keeps its numbers).
+if (trialOn() && now.slice(0, 10) > control.daily_trial.until) { control.daily_trial.ended_at = control.daily_trial.until + "T23:59:59Z"; control.daily_paused = true; control.daily_changed_at = now; log.push("The daily-check trial finished; daily updates are off again."); }
 // The calls pass: the 1M-12M calls for every finished industry that lacks them (the "Make the calls" button, on GitHub).
 const lackingCalls = () => Object.values(sectors).flatMap((x) => x.industries.filter((i) => i.status === "done" && i.calls !== "made").map((i) => ({ sector: x.sector, name: i.name })));
 const callsRuns = () => dailyRuns.filter((r) => /calls pass/i.test(r.displayTitle || ""));
@@ -283,10 +294,11 @@ function dailyIndicator() {
   const live = dailyRuns.find((r) => r.status !== "completed"), last = dailyRuns.find((r) => r.status === "completed");
   const doneSectors = Object.values(sectors).filter((x) => x.industries.some((i) => i.status === "done"));
   const newest = doneSectors.map((x) => x.daily).filter(Boolean).sort().pop() || null;
-  const out = { daily_next_at: nextAt(21, 37), daily_newest: newest, daily_sectors_with_analysis: doneSectors.length,
+  // The daily update now starts once each day's fetch (21:40 UTC, often late) has finished: about 22:30 UTC.
+  const out = { daily_next_at: nextAt(22, 30), daily_newest: newest, daily_sectors_with_analysis: doneSectors.length,
     daily_sectors_current: newest ? doneSectors.filter((x) => x.daily === newest).length : 0,
     daily_sectors_behind: newest ? doneSectors.filter((x) => x.daily !== newest).map((x) => x.sector).join(", ") || null : null };
-  const how = (r) => (r.event === "schedule" ? "on schedule" : r.event === "workflow_dispatch" ? "started early (the market alarm, the queue or by hand)" : r.event);
+  const how = (r) => (r.event === "schedule" ? "on schedule" : r.event === "workflow_run" ? "after the daily fetch" : r.event === "workflow_dispatch" ? "started early (the market alarm, the queue or by hand)" : r.event);
   if (live) {
     // Which sectors are done and which are working right now (the workflow's matrix jobs).
     const v = JSON.parse(gh(["run", "view", String(live.databaseId), "--repo", REPO, "--json", "jobs"], { quiet: true }) || "{}");
@@ -395,6 +407,14 @@ W("account", [{ updated_at: now, credit: cred.ok === true ? "OK" : cred.ok === f
   calls_sectors_done: CP ? Object.values(CP).filter((v) => v === "done").length : null, calls_sectors_total: CP ? Object.keys(CP).length : null,
   calls_after_finish: queue?.then_calls ? (queue.calls_dispatched ? "started" : "after the history pass") : null,
   industries_done: status.totals.done, industries_total: status.totals.industries, industries_working: status.totals.working, industries_waiting: status.totals.waiting, with_times: status.totals.with_times }]);
+// The admin panel: the daily-check trial, what each day, sector and industry cost, every rewrite and why, what's running.
+{
+  const sectorOf = Object.fromEntries(status.sectors.flatMap((x) => x.industries.map((i) => [i.name, x.sector])));
+  const runningIds = REPO ? new Set(dailyRuns.filter((r) => r.status !== "completed").map((r) => String(r.databaseId))) : null;
+  const L = ledgerTables({ entries: readLedger(statusDir), trial: control.daily_trial || null, live: readLive(statusDir), runningIds, today: now.slice(0, 10), now, sectorOf });
+  W("trial", L.trial.map((t) => ({ ...t, daily_paused: !!control.daily_paused })));
+  W("cost_days", L.cost_days); W("cost_industries", L.cost_industries); W("rewrites", L.rewrites); W("live", L.live);
+}
 console.log(`Status: ${status.totals.done} of ${status.totals.industries} industries done, ${status.totals.working} working, ${status.totals.waiting} waiting · tracked spend $${tot} · credit: ${cred.message}`);
 for (const l of log) console.log(l);
 if (queue) console.log(`Queue: ${queue.note}`);

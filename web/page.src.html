@@ -2575,6 +2575,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const call = async (prompt, tier, entry, tools = null) => {
       const ctl = new AbortController(); ctls.add(ctl);
       const opts = { signal: ctl.signal, modelTier: tier, retryCut: true, onText: () => { if (entry.status !== "writing") { entry.status = "writing"; renderReport(); } } };
+      // The daily update's cost report: which section, for which industry (the label never reaches the prompt).
+      if (JOB && S.dailyRun) opts.jobStep = `Analyst (${entry?.label || entry?.key || "section"}): ${name}`;
       if (tools?.length) opts.tools = tools.slice(0, lim?.tools?.maxCount || tools.length);
       else opts.cache = false; // every answer is generated now, never replayed
       try { const v = await sampleJson(fit(prompt), opts); if (v?.__cut) cutSteps.add(entry.key); return v; }
@@ -2918,6 +2920,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       // The lead strategist (synthesis, scenarios, the 1M-12M calls, the red team, the investor verdicts) is the most
       // important work, so in the GitHub job it always runs on the lead model (Opus 5.5); the analysts use the others.
       const opts = { signal: ctl.signal, modelTier: JOB ? "lead" : "complex", onText: () => { if (en.status !== "writing") { en.status = "writing"; renderReport(); } } };
+      if (JOB && S.dailyRun) opts.jobStep = `Lead strategist (${en?.label || "step"}): ${name}`; // in a daily update, this is the full rewrite
       if (tools?.length) opts.tools = tools.slice(0, lim?.tools?.maxCount || tools.length); else opts.cache = false;
       try { return await sampleJson(fit(cacheFirst(prompt)), opts); } finally { ctls.delete(ctl); }
     };
@@ -3076,6 +3079,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const mkCall = (entry, tools) => async (prompt, tier) => {
       const ctl = new AbortController(); ctls.add(ctl);
       const opts = { signal: ctl.signal, modelTier: tier, onText: () => { if (entry.status !== "writing") { entry.status = "writing"; renderReport(); } } };
+      if (JOB && S.dailyRun) opts.jobStep = `Rule book (${entry?.label || "regulator"}): ${name}`;
       if (tools?.length) opts.tools = tools.slice(0, lim?.tools?.maxCount || tools.length);
       else opts.cache = false;
       try { return await sampleJson(fit(prompt), opts); } finally { ctls.delete(ctl); }
@@ -3459,7 +3463,11 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           // The drift guard: how far the industry has gone since its last full rewrite, how many updates since, and the last rethink.
           const dft = Daily.drift(d, String(ag.run_at || "").slice(0, 10));
           const drift = dft ? { ...dft, updates: Number(res.rewrites_since_full) || 0, rethink: res.rethink || null } : { updates: Number(res.rewrites_since_full) || 0, rethink: res.rethink || null };
-          const cands = backfill || refresh ? [] : Daily.pickSections(tri, x, { pending: res.daily_pending || [], drift }, today());
+          const picked = backfill || refresh ? [] : Daily.pickSections(tri, x, { pending: res.daily_pending || [], drift }, today());
+          // The cool-down: a full rewrite the news alone asks for waits a week after the last one (the update patches the story meanwhile).
+          const lastFull = [String(res.sections_rewritten?.thesis || ""), String(ag.run_at || "").slice(0, 10)].sort().pop();
+          const cd = Daily.coolDown(picked, { thesis: lastFull }, today()), cands = cd.keep;
+          for (const c of cd.cooled) (dr.cooled ||= []).push({ industry: name, section: c.label, why: c.why, last: c.last, until: c.until });
           const kpiRedo = !backfill && !refresh && kpiCut(rep(name, "kpi")?.result), chainRedo = !backfill && !refresh && chainBroken(rep(name, "chain")?.result);
           const l0 = res.outlook, lAge = l0?.date ? (Date.parse(today()) - Date.parse(l0.date)) / 864e5 : Infinity;
           const st = backfill || asked ? 2 : Daily.strength(x, tri, shock);
@@ -3595,7 +3603,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       const r0 = await secGet(sector);
       if (r0) await idbPut(secKey(sector), jsonSafe({ ...r0, rows: { ...(r0.rows || {}), ...(dr.rows || {}) }, daily_at: new Date().toISOString(), daily_spend: { month, usd: Math.round((ds.usd + spent) * 100) / 100, budget: JOB?.monthBudget || null },
         daily: { date: today(), revised: dr.revised, quiet: dr.quiet, failed: dr.failed, retired: dr.retired || [], sections: dr.sections, sections_failed: dr.sectionsFailed, held: dr.held, budget: dr.budget, spent: Math.round(spent * 100) / 100,
-          analyses_updated: dr.updated || 0, quiet_day: dr.quietDay || 0, held_updates: dr.heldUpdates || [], day_money: dr.dayMoney ?? null, weekend: !!(new Date(today() + "T00:00:00Z").getUTCDay() % 6 === 0), leans: dr.leans || 0, lean_flips: dr.flips || [], rethinks: dr.rethinks || [], big_day: dr.bigDay || "", borrowed: dr.borrowed || 0, filings: filings.length } }));
+          analyses_updated: dr.updated || 0, cooled: dr.cooled || [], quiet_day: dr.quietDay || 0, held_updates: dr.heldUpdates || [], day_money: dr.dayMoney ?? null, weekend: !!(new Date(today() + "T00:00:00Z").getUTCDay() % 6 === 0), leans: dr.leans || 0, lean_flips: dr.flips || [], rethinks: dr.rethinks || [], big_day: dr.bigDay || "", borrowed: dr.borrowed || 0, filings: filings.length } }));
       S.notices = [{ kind: "info", text: `Daily update of ${sector}${dr.bigDay ? ` (a big day: ${dr.bigDay})` : ""}: ${dr.updated || 0} analys${dr.updated === 1 ? "is" : "es"} brought up to date, ${dr.revised.length} industr${dr.revised.length === 1 ? "y" : "ies"} with changes, ${dr.quiet.length} unchanged${dr.sections.length ? `; ${dr.sections.length} section${dr.sections.length === 1 ? "" : "s"} rewritten (${dr.sections.join("; ")})` : ""}${dr.held.length ? `; ${dr.held.length} held for tomorrow's budget` : ""}${dr.retired?.length ? `; left out from now on, no companies left in them: ${dr.retired.join(", ")}` : ""}${dr.failed.length ? `, ${dr.failed.length} failed (${dr.failed.join("; ")})` : ""}.` }];
     } catch (e) { S.notices = [{ kind: "err", text: `The daily update stopped: ${FATAL.has(e?.code) ? errText(e) : e?.message || sampleErr(e)}` }]; }
     finally { S.dailyRun = null; renderAll(); }

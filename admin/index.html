@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Industry Scorer admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,600..800&family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+/* VOICE: the owner's control room — plain words, the money first, nothing hidden.
+   IDEA: a meter board: what the week of daily checks costs, day by day, and what the money bought.
+   PICTURE: the trial's day-by-day stacked bars with the month projection beside them.
+   COLOUR and TYPE: AdvisorMindOS (petrol canvas, one brass accent, emerald up, rose trouble); Bricolage titles, Instrument Sans text, Plex Mono numbers.
+   LAYOUT: one column on a phone; the first screen is the trial meter and four money tiles, then live runs, sectors, where the money went, rewrites, industries, controls. */
+:root{color-scheme:dark;--bg:#0c1a1e;--surface:#11242a;--sunk:#162d34;--ink:#e8efec;--muted:#9aaeab;--faint:#6c8283;--line:#22393f;--accent:#e0ae5c;--accent-ink:#1c1405;--pos:#2fc48f;--neg:#f2647d;--warn:#f3c98b;
+  --k1:#86c6ff;--k2:#40d6a2;--k3:#b39bff;--k4:#e0ae5c;--k5:#f08a5d;--k6:#7fb7ad;--k7:#5f7778;--k8:#3f5659;
+  --display:"Bricolage Grotesque","Arial Narrow",Arial,sans-serif;--body:"Instrument Sans","Helvetica Neue",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg);scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--body);overflow-x:clip;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+h1,h2,h3{font-family:var(--display);font-stretch:85%;margin:0;text-wrap:balance;letter-spacing:-.01em}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.05;font-weight:800}h2{font-size:20px;font-weight:700}h3{font-size:16px;font-weight:700}
+.wrap{max-width:1240px;margin:0 auto;padding:18px max(16px,3vw) 64px;display:grid;gap:18px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px;align-content:start}
+.note{color:var(--muted);font-size:13.5px;margin:0}.mono,.n{font-family:var(--mono);font-variant-numeric:tabular-nums}.up{color:var(--pos)}.bad{color:var(--neg)}.warn{color:var(--warn)}.ok{color:var(--pos)}
+button{font:600 14px var(--body);min-height:44px;padding:8px 16px;border-radius:9px;border:1px solid var(--line);background:var(--sunk);color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--accent)}button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}button.danger{color:var(--neg)}button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,select{font:16px var(--body);min-height:44px;padding:8px 12px;border-radius:9px;border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
+a{color:var(--accent)}
+[hidden]{display:none!important}
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--body);padding:3px 10px;border-radius:999px;background:var(--sunk);color:var(--muted);white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--pos)}.pill.bad{color:var(--neg)}.pill.warn{color:var(--warn)}.pill.run{color:var(--accent)}
+@media (prefers-reduced-motion:no-preference){.pill.run::before{animation:blink 1.3s ease-in-out infinite}@keyframes blink{50%{opacity:.2}}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head><body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;justify-content:space-between}
+.top .acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.jump{position:sticky;top:0;z-index:5;display:flex;gap:4px;overflow-x:auto;padding:8px max(16px,3vw);margin:0 calc(-1*max(16px,3vw));background:color-mix(in srgb,var(--bg) 94%,transparent);border-bottom:1px solid var(--line);scrollbar-width:none}
+.jump a{flex:none;color:var(--muted);text-decoration:none;font:600 13px var(--body);padding:8px 12px;border-radius:999px}.jump a:hover{color:var(--ink);background:var(--sunk)}
+</style>
+<div class="wrap">
+<header class="top">
+  <div style="display:grid;gap:6px"><h1>Industry Scorer admin</h1><p class="note" id="asof">Loading the latest status…</p></div>
+  <div class="acts"><button id="refresh" type="button">Refresh from GitHub</button></div>
+</header>
+<p class="note" id="action-msg" role="status" aria-live="polite"></p>
+<nav class="jump" aria-label="Sections"><a href="#week">This week</a><a href="#live">Running now</a><a href="#sectors">Sectors</a><a href="#money">Where it went</a><a href="#rewrites">Rewrites</a><a href="#industries">Industries</a><a href="#days">By day</a><a href="#controls">Controls</a><a href="#credit">Credit</a></nav>
+
+<style>
+.hero{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px}
+@media (max-width:860px){.hero{grid-template-columns:1fr}}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:4px;align-content:start}
+.tile .l{font-size:13px;color:var(--muted)}.tile .v{font:600 clamp(22px,3.4vw,30px) var(--mono);font-variant-numeric:tabular-nums;line-height:1.15}
+.meter{display:grid;gap:14px}
+.mhead{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between}
+.big{font:600 clamp(34px,6vw,52px) var(--mono);line-height:1;font-variant-numeric:tabular-nums}
+.daybars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:end;height:200px}
+.dcol{display:grid;grid-template-rows:auto 1fr auto;gap:4px;height:100%;text-align:center}
+.dstack{display:flex;flex-direction:column-reverse;border-radius:6px;overflow:hidden;background:var(--sunk);align-self:end}
+.dstack i{display:block}
+.dval{font:500 12px var(--mono);color:var(--ink)}.dlab{font-size:12px;color:var(--muted)}
+.dcol.future .dstack{background:repeating-linear-gradient(135deg,var(--sunk) 0 6px,transparent 6px 10px);height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:12.5px;color:var(--muted)}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.counts{display:flex;flex-wrap:wrap;gap:8px}
+</style>
+<section id="week" class="hero" aria-labelledby="week-h">
+  <div class="card meter">
+    <div class="mhead"><h2 id="week-h">Daily checks this week</h2><span class="pill" id="trial-pill">—</span></div>
+    <div class="mhead"><span class="big" id="w-total">—</span><span class="note" id="w-line">—</span></div>
+    <div class="daybars" id="daybars" role="img" aria-label="Cost of the daily checks each day"></div>
+    <div class="legend" id="kind-legend"></div>
+    <div class="counts" id="w-counts"></div>
+    <p class="note" id="w-note"></p>
+  </div>
+  <div class="tiles">
+    <div class="tile"><span class="l">API credit</span><span class="v" id="t-credit">—</span><span class="note" id="t-credit-n">—</span></div>
+    <div class="tile"><span class="l">Estimated balance</span><span class="v" id="t-bal">—</span><span class="note" id="t-bal-n"><a href="#credit">Enter your balance</a> to see it.</span></div>
+    <div class="tile"><span class="l">A month at this pace</span><span class="v" id="t-month">—</span><span class="note" id="t-month-n">—</span></div>
+    <div class="tile"><span class="l">All GitHub runs, last 7 days</span><span class="v" id="t-7d">—</span><span class="note" id="t-7d-n">—</span></div>
+  </div>
+</section>
+
+<style>
+.lives{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.lv{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:12px;display:grid;gap:6px;background:var(--sunk)}
+.lv .w{font-size:13.5px}
+</style>
+<section id="live" class="card" aria-labelledby="live-h">
+  <div class="mhead"><h2 id="live-h">Running now</h2><span class="pill" id="live-pill">—</span></div>
+  <p class="note" id="live-line">—</p>
+  <div class="lives" id="lives"></div>
+</section>
+
+<style>
+.secs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:12px}
+.sec{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:8px;background:var(--surface)}
+.sec .h{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.sec dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:0;font-size:13.5px}.sec dt{color:var(--muted)}.sec dd{margin:0;text-align:right;font-family:var(--mono)}
+.prog{height:6px;border-radius:3px;background:var(--sunk);overflow:hidden;display:flex}.prog i{display:block;height:100%}
+</style>
+<section id="sectors" class="card" aria-labelledby="sec-h">
+  <h2 id="sec-h">Where each sector is</h2>
+  <p class="note">Each sector's industries, its last daily check, and what this week's checks cost it. Tap a sector to see its industries below.</p>
+  <div class="secs" id="secs"></div>
+</section>
+
+<style>
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:18px}
+.bars{display:grid;gap:9px}
+.br{display:grid;grid-template-columns:minmax(0,11rem) minmax(0,1fr) 5.2rem;gap:10px;align-items:center;font-size:13.5px}
+@media (max-width:520px){.br{grid-template-columns:minmax(0,1fr) 5rem}.br .track{grid-column:1/-1;order:3}}
+.track{height:10px;border-radius:5px;background:var(--sunk);overflow:hidden}.track i{display:block;height:100%;border-radius:5px}
+.br .n{text-align:right}
+</style>
+<section id="money" class="two" aria-label="Where the money went">
+  <div class="card"><h2>What the money bought</h2><p class="note" id="kind-note">The daily checks this week, by the kind of work.</p><div class="bars" id="kind-bars"></div></div>
+  <div class="card"><h2>By sector</h2><p class="note">The daily checks this week, by sector.</p><div class="bars" id="sector-bars"></div></div>
+  <div class="card"><h2>Most expensive industries</h2><p class="note">Every GitHub run this week, by industry (top 12). The full list is under Industries.</p><div class="bars" id="ind-bars"></div></div>
+</section>
+
+<style>
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-height:40px;background:transparent;font-weight:500}.seg button+button{border-left:1px solid var(--line)}.seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.rws{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.rw{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:5px;background:var(--surface)}
+.rw.full{border-left:3px solid var(--k4)}.rw.section{border-left:3px solid var(--k3)}.rw.update{border-left:3px solid var(--k2)}.rw.held{border-left:3px solid var(--faint)}
+.rw .m{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12.5px;color:var(--muted)}
+.rw .t{font-weight:600}.rw p{margin:0;font-size:14px}
+</style>
+<section id="rewrites" class="card" aria-labelledby="rw-h">
+  <h2 id="rw-h">What was rewritten, and why</h2>
+  <div class="filters"><div class="seg" id="rw-kind" role="group" aria-label="Kind"><button type="button" data-k="" aria-pressed="true">All</button><button type="button" data-k="full" aria-pressed="false">Full rewrites</button><button type="button" data-k="section" aria-pressed="false">Sections</button><button type="button" data-k="update" aria-pressed="false">Updates</button><button type="button" data-k="held" aria-pressed="false">Held by the cool-down</button></div>
+    <input id="rw-q" type="search" placeholder="Industry or sector" aria-label="Search rewrites"></div>
+  <ul class="rws" id="rws"></ul>
+  <button id="rw-more" type="button" hidden>Show more</button>
+</section>
+
+<style>
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 12.5px var(--body);color:var(--muted);background:var(--sunk);position:sticky;top:0}
+th button{all:unset;cursor:pointer}td.n,th.n{text-align:right}
+.tbox{max-height:640px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.why{max-width:46ch;white-space:normal;color:var(--muted)}td.mono{white-space:nowrap}
+@media(max-width:700px){.tbox{max-height:none;overflow:visible;border:0}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding:10px 0;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:9em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:8.5em;margin-inline-start:-9em;color:var(--muted);white-space:normal}.stack td:empty{display:none}.why{max-width:none}}
+</style>
+<section id="industries" class="card" aria-labelledby="ind-h">
+  <h2 id="ind-h">Every industry</h2>
+  <div class="filters"><input id="q" type="search" placeholder="Industry or sector" aria-label="Search industries">
+    <select id="fsec" aria-label="Sector"><option value="">Every sector</option></select>
+    <select id="fstate" aria-label="Show"><option value="">All</option><option value="cost">Cost this week</option><option value="full">Rewritten in full this week</option><option value="behind">Daily check older than 2 days</option><option value="notdone">Not finished</option></select>
+    <span class="note" id="count">—</span></div>
+  <div class="tbox"><table class="stack"><thead><tr>
+    <th><button data-sort="industry">Industry</button></th><th><button data-sort="sector">Sector</button></th><th><button data-sort="status">Status</button></th>
+    <th><button data-sort="daily">Last daily check</button></th><th class="n"><button data-sort="usd">Cost this week</button></th><th class="n"><button data-sort="full_rewrites">Full rewrites</button></th>
+    <th class="n"><button data-sort="sections">Sections</button></th><th><button data-sort="times_like_this">Times like this</button></th><th><button data-sort="last_why">Last change</button></th>
+  </tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+
+<section id="days" class="card" aria-labelledby="days-h">
+  <h2 id="days-h">Cost by day and sector</h2>
+  <p class="note">Every GitHub run of the last weeks: the daily checks and anything started by hand (an industry's Update, a repair, Times like this).</p>
+  <div class="tbox"><table class="stack"><thead><tr><th>Day</th><th>Sector</th><th>Run</th><th class="n">Cost</th><th class="n">Updated</th><th class="n">Full rewrites</th><th class="n">Sections</th><th class="n">Held</th><th>Note</th></tr></thead><tbody id="dayrows"></tbody></table></div>
+</section>
+
+<style>
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px}
+.ctl .form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.confirm{border:1px dashed var(--accent);border-radius:10px;padding:12px;display:grid;gap:10px}
+dl.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13.5px}dl.facts dt{color:var(--muted)}dl.facts dd{margin:0}
+</style>
+<section id="controls" class="ctl" aria-label="Controls">
+  <div class="card">
+    <div class="mhead"><h2>Daily checks</h2><span class="pill" id="d-pill">—</span></div>
+    <p class="note" id="d-line">—</p>
+    <dl class="facts"><dt>Last check</dt><dd id="d-last">—</dd><dt>Next check</dt><dd id="d-next">—</dd><dt>Sectors up to date</dt><dd id="d-cur">—</dd></dl>
+    <div class="form"><button class="primary" id="trial-start" type="button">Start a 7-day trial</button><button id="d-on" type="button">Keep them on</button><button class="danger" id="d-off" type="button">Turn them off</button></div>
+    <div class="confirm" id="confirm" hidden><span id="confirm-text">—</span><div class="form"><button class="primary" id="confirm-yes" type="button">Yes</button><button id="confirm-no" type="button">Cancel</button></div></div>
+    <p class="note">During the trial the daily check runs every day once the daily fetch is done (about 1:40–3 PM Pacific; GitHub often starts it late). There's no monthly budget; each sector has a stop of $1.50 an industry plus $2 a day in case something runs away. A full rewrite asked for by the news alone waits a week after the last one.</p>
+  </div>
+  <div class="card">
+    <div class="mhead"><h2>Other jobs</h2><span class="pill" id="q-pill">—</span></div>
+    <p class="note" id="q-line">—</p>
+    <dl class="facts"><dt>Times like this</dt><dd id="o-times">—</dd><dt>1M–12M calls</dt><dd id="o-calls">—</dd><dt>Run queue</dt><dd id="o-queue">—</dd></dl>
+    <div class="form"><button id="finish" type="button">Finish everything missing</button><button id="calls-now" type="button">Make missing calls</button><button class="danger" id="stop" type="button">Stop the queue</button></div>
+  </div>
+</section>
+
+<style>
+.credit{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px}
+.chart{position:relative;height:200px}.chart svg{position:absolute;inset:0;width:100%;height:100%}.chart text{fill:var(--muted);font:11px var(--mono)}
+</style>
+<section id="credit" class="credit" aria-label="Credit and spending">
+  <div class="card">
+    <h2>Credit balance</h2>
+    <p class="note">Anthropic doesn't let a key read the balance, so this estimates it: enter what the Console shows (console.anthropic.com → Plans &amp; Billing) and the panel takes off what the GitHub runs have spent since.</p>
+    <form id="bal-form" class="filters"><label class="note" for="bal-in">Balance now, in dollars</label><input id="bal-in" type="number" min="0" step="0.01" inputmode="decimal" style="width:9em"><button class="primary" type="submit">Save</button></form>
+    <dl class="facts"><dt>Entered</dt><dd id="b-entered">—</dd><dt>Spent since</dt><dd id="b-since">—</dd><dt>Estimate now</dt><dd id="b-now">—</dd></dl>
+    <p class="note">The estimate counts every industry run on GitHub (sector runs, daily checks, updates, repairs). Compare and company or fund analyses on GitHub aren't in it yet, so it reads a little high; enter the Console's figure again now and then.</p>
+  </div>
+  <div class="card"><h2>Spending over time</h2><p class="note">Everything the industry runs have spent on Claude, recorded each hour.</p><div class="chart" id="chart"></div></div>
+  <div class="card"><h2>Recent runs</h2><div class="tbox"><table class="stack"><thead><tr><th>Started</th><th>Run</th><th>Result</th></tr></thead><tbody id="runs"></tbody></table></div></div>
+</section>
+<p class="note" id="loaded"></p>
+</div>
+
+<script>
+{
+  const TRIGGER = "trig_01WqqKp8SiBj81r3ydjqwMG2";
+  const $ = (id) => document.getElementById(id);
+  const S = { t: {}, control: null, balance: null, db: null, mcp: null, busy: false, sortKey: "usd", sortDir: -1, rwKind: "", rwN: 40, sec: "" };
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const num = (v) => (v === null || v === undefined || v === "" || isNaN(+v) ? null : +v);
+  const money = (v, d = 2) => (num(v) === null ? "—" : "$" + (+v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+  const pill = (id, txt, cls) => { const e = $(id); if (e) { e.textContent = txt; e.className = "pill " + (cls || ""); } };
+  const localDay = (d) => { if (!d) return "—"; const t = new Date(String(d).slice(0, 10) + "T12:00:00Z"); return isNaN(t) ? String(d) : t.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
+  const when = (iso) => { if (!iso) return "—"; const t = new Date(iso); if (isNaN(t)) return String(iso);
+    const d0 = new Date(); d0.setHours(0, 0, 0, 0); const d = new Date(t); d.setHours(0, 0, 0, 0); const k = Math.round((d - d0) / 864e5);
+    const hm = t.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();
+    return k === 0 ? `today ${hm}` : k === -1 ? `yesterday ${hm}` : k === 1 ? `tomorrow ${hm}` : `${t.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${hm}`; };
+  const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return !isFinite(m) ? "" : m < 60 ? `${Math.max(1, m)} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const KCOL = { "Quick read of the day": "var(--k1)", "Updates to the story": "var(--k2)", "Section rewrites": "var(--k3)", "Full rewrites": "var(--k4)", "Calls and outlook": "var(--k5)", "Times like this": "var(--k6)", "Section and full rewrites (not itemized)": "var(--k7)", "Other": "var(--k8)" };
+  const KORDER = Object.keys(KCOL);
+  const rows = (k) => S.t[k] || [];
+  const A = () => rows("account")[0] || null, T = () => rows("trial")[0] || null;
+
+  function render() {
+    const a = A(), t = T();
+    set("asof", a ? `GitHub's status as of ${when(a.updated_at)} (${ago(a.updated_at)}). It updates every hour and when a run ends; Refresh asks for it now.` : "No status loaded yet. Press Refresh from GitHub.");
+    renderWeek(a, t); renderLive(a); renderSectors(a); renderMoney(t); renderRewrites(); renderIndustries(); renderDays(); renderControls(a, t); renderCredit(a); renderRuns(); drawChart();
+    set("loaded", S.loadedAt ? `Brought into this page ${when(S.loadedAt)}.` : "");
+  }
+
+  function renderWeek(a, t) {
+    if (!t) { set("w-total", "—"); set("w-line", "No cost records yet: they start with the next GitHub run."); $("daybars").innerHTML = ""; pill("trial-pill", "No data", ""); return; }
+    const st = { running: [`Trial · day ${t.day_number} of ${t.days_total}`, "run"], finished: ["Trial finished", "ok"], ended: ["Trial ended early", ""], scheduled: ["Trial starts soon", ""], none: ["Last 7 days (no trial)", ""] }[t.state] || [t.state, ""];
+    pill("trial-pill", st[0], st[1]);
+    set("w-total", money(t.total_usd));
+    set("w-line", `${t.has_trial ? `${localDay(t.start)} to ${localDay(t.until)}` : "the last 7 days"} · ${t.days_with_runs} day${t.days_with_runs === 1 ? "" : "s"} with checks · ${money(t.avg_day_usd)} a day on average`);
+    // One column per day of the window, stacked by kind of work.
+    const start = Date.parse(t.start + "T00:00:00Z"), n = t.days_total || 7, by = Object.fromEntries((t.by_day || []).map((d) => [d.date, d.usd]));
+    const kd = {}; for (const r of rows("cost_days").filter((r) => r.kind === "daily")) { const k = (kd[r.date] ||= {}); for (const [kk, v] of Object.entries(r.kinds || {})) k[kk] = (k[kk] || 0) + v; }
+    const max = Math.max(1, ...Object.values(by)), today = new Date().toISOString().slice(0, 10);
+    $("daybars").innerHTML = Array.from({ length: n }, (_, i) => {
+      const d = new Date(start + i * 864e5).toISOString().slice(0, 10), v = by[d], fut = d > today && v === undefined;
+      const segs = v ? KORDER.filter((k) => kd[d]?.[k]).map((k) => `<i style="height:${(100 * kd[d][k] / v).toFixed(1)}%;background:${KCOL[k]}" title="${esc(k)}: ${money(kd[d][k])}"></i>`).join("") : "";
+      const h = v ? Math.max(3, 100 * v / max) : fut ? 100 : 2;
+      return `<div class="dcol${fut ? " future" : ""}"><span class="dval">${v !== undefined ? money(v, v >= 100 ? 0 : 2) : fut ? "" : "$0"}</span><div class="dstack" style="height:${h}%">${segs}</div><span class="dlab">${esc(new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", day: "numeric" }))}</span></div>`;
+    }).join("");
+    $("kind-legend").innerHTML = KORDER.filter((k) => t.by_kind?.[k]).map((k) => `<span><i style="background:${KCOL[k]}"></i>${esc(k)}</span>`).join("");
+    const c = (n, one, many) => `<span class="pill">${n} ${esc(n === 1 ? one : many)}</span>`;
+    $("w-counts").innerHTML = c(t.full_rewrites, "full rewrite", "full rewrites") + c(t.section_rewrites, "section rewrite", "section rewrites") + c(t.updates, "update", "updates") + c(t.held_by_cooldown, "full rewrite held by the cool-down", "full rewrites held by the cool-down");
+    set("w-note", t.other_runs ? `Not counted above: ${t.other_runs} run${t.other_runs === 1 ? "" : "s"} started by hand this week (updates, repairs, Times like this), ${money(t.other_runs_usd)}.` : "");
+    set("t-month", t.days_with_runs ? money(t.month_estimate_usd, 0) : "—");
+    set("t-month-n", t.days_with_runs ? `${money(t.avg_day_usd)} a day × 30, from ${t.days_with_runs} day${t.days_with_runs === 1 ? "" : "s"} of checks${t.days_with_runs < 4 ? "; steadier after a few more days" : ""}` : "after the first day of checks");
+  }
+
+  function renderLive(a) {
+    const L = rows("live"), running = a?.daily_state === "running";
+    pill("live-pill", L.length ? `${L.length} sector${L.length === 1 ? "" : "s"} working` : running ? "Starting" : "Nothing running", L.length || running ? "run" : "");
+    set("live-line", L.length ? "Each run sends its progress every 5 minutes." : running ? `A daily check is running (${a.daily_progress || "starting"}); its sectors show here once they report.` : `Nothing is running on GitHub right now${a?.daily_finished_at ? `; the last daily check ended ${when(a.daily_finished_at)}` : ""}.`);
+    $("lives").innerHTML = L.map((x) => `<div class="lv"><div class="mhead"><h3>${esc(x.sector)}</h3><span class="mono">${money(x.usd)}</span></div>
+      <span class="note">${esc(x.label || x.phase || "working")} · ${esc(x.calls ?? 0)} Claude calls · started ${esc(when(x.started))}</span>
+      ${x.working ? `<span class="w"><b>Working on:</b> ${esc(x.working)}</span>` : ""}<span class="note">reported ${esc(ago(x.at))}</span></div>`).join("");
+  }
+
+  function sectorWeek() { const m = {}; for (const r of rows("cost_days")) { if (r.kind !== "daily") continue; const t = T(); if (t && (r.date < t.start || r.date > t.until)) continue; const x = (m[r.sector] ||= { usd: 0, full: 0, sections: 0, held: 0 }); x.usd += r.usd || 0; x.full += r.full_rewrites || 0; x.sections += r.sections || 0; x.held += r.cooled || 0; } return m; }
+  function renderSectors(a) {
+    const SEC = rows("sectors"), wk = sectorWeek(), live = new Set(rows("live").map((x) => x.sector)), newest = a?.daily_newest || "";
+    $("secs").innerHTML = SEC.length ? SEC.map((r) => {
+      const w = wk[r.sector] || { usd: 0, full: 0, sections: 0, held: 0 }, tot = Math.max(1, +r.total || 0);
+      const [l, c] = live.has(r.sector) || r.updating_now ? ["Updating now", "run"] : r.last_daily && r.last_daily === newest ? ["Up to date", "ok"] : r.last_daily ? ["Behind", "warn"] : ["No daily check yet", ""];
+      return `<button type="button" class="sec" data-sec="${esc(r.sector)}" style="text-align:left"><div class="h"><h3>${esc(r.sector)}</h3><span class="pill ${c}">${l}</span></div>
+        <div class="prog" aria-hidden="true"><i style="width:${100 * (r.done || 0) / tot}%;background:var(--pos)"></i><i style="width:${100 * (r.working || 0) / tot}%;background:var(--accent)"></i></div>
+        <dl><dt>Industries done</dt><dd>${esc(r.done)} of ${esc(r.total)}</dd><dt>Last daily check</dt><dd>${esc(localDay(r.last_daily))}</dd><dt>This week</dt><dd>${money(w.usd)}</dd>
+        <dt>Full rewrites</dt><dd>${w.full}${w.held ? ` · ${w.held} held` : ""}</dd><dt>Sections rewritten</dt><dd>${w.sections}</dd>${r.daily_last_usd != null ? `<dt>Last check cost</dt><dd>${money(r.daily_last_usd)}</dd>` : ""}</dl></button>`;
+    }).join("") : `<p class="note">No status loaded yet.</p>`;
+  }
+
+  const barRows = (entries, colorOf) => { const max = Math.max(0.01, ...entries.map((e) => e[1])); return entries.length ? entries.map(([k, v]) => `<div class="br"><span>${esc(k)}</span><span class="track"><i style="width:${(100 * v / max).toFixed(1)}%;background:${colorOf(k)}"></i></span><span class="n">${money(v)}</span></div>`).join("") : `<p class="note">Nothing yet.</p>`; };
+  function renderMoney(t) {
+    $("kind-bars").innerHTML = barRows(Object.entries(t?.by_kind || {}), (k) => KCOL[k] || "var(--k8)");
+    $("sector-bars").innerHTML = barRows(Object.entries(t?.by_sector || {}), () => "var(--accent)");
+    $("ind-bars").innerHTML = barRows(rows("cost_industries").slice(0, 12).map((x) => [x.industry, x.usd]), () => "var(--k3)");
+  }
+
+  function renderRewrites() {
+    const q = ($("rw-q").value || "").toLowerCase().trim();
+    const R = rows("rewrites").filter((r) => (!S.rwKind || r.kind === S.rwKind) && (!q || `${r.industry} ${r.sector}`.toLowerCase().includes(q)));
+    $("rws").innerHTML = R.length ? R.slice(0, S.rwN).map((r) => `<li class="rw ${esc(r.kind)}"><div class="m"><span>${esc(localDay(r.date))}</span><span>${esc(r.sector)}</span>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">the run</a>` : ""}</div>
+      <span class="t">${esc(r.industry)} · ${esc(r.what)}</span>${r.why ? `<p>${esc(r.why)}</p>` : ""}${r.note ? `<span class="note">${esc(r.note)}</span>` : ""}</li>`).join("") : `<li class="note">Nothing here yet: rewrites show up after each daily check.</li>`;
+    $("rw-more").hidden = R.length <= S.rwN;
+  }
+
+  const TL = { yes: "Yes", running: "Running now", queued: "Queued", failed: "Stopped", "old calls": "Calls not re-graded", no: "Not yet" };
+  function indRows() {
+    const cost = Object.fromEntries(rows("cost_industries").map((x) => [x.industry, x]));
+    return rows("industries").map((r) => { const c = cost[r.industry] || {}; return { ...r, usd: c.usd || 0, full_rewrites: c.full_rewrites || 0, sections: c.sections || 0, held: c.held || 0, last_why: c.last_why || "", kinds: c.kinds || {} }; });
+  }
+  function renderIndustries() {
+    const all = indRows(), q = ($("q").value || "").toLowerCase().trim(), fs = $("fsec").value, f = $("fstate").value;
+    const sel = $("fsec"); if (sel.options.length === 1) for (const s of [...new Set(all.map((r) => r.sector))].sort()) sel.add(new Option(s, s));
+    const old = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10);
+    const R = all.filter((r) => (!q || `${r.industry} ${r.sector}`.toLowerCase().includes(q)) && (!fs || r.sector === fs) && (f !== "cost" || r.usd > 0) && (f !== "full" || r.full_rewrites > 0) && (f !== "behind" || !r.daily || r.daily < old) && (f !== "notdone" || r.status !== "done"))
+      .sort((a, b) => { const x = a[S.sortKey], y = b[S.sortKey]; const c = typeof x === "number" || typeof y === "number" ? (+x || 0) - (+y || 0) : String(x ?? "").localeCompare(String(y ?? "")); return c * S.sortDir || a.industry.localeCompare(b.industry); });
+    set("count", `${R.length} of ${all.length}`);
+    $("rows").innerHTML = R.length ? R.map((r) => `<tr><td><b>${esc(r.industry)}</b></td><td>${esc(r.sector)}</td><td>${esc(r.status === "done" ? "Done" : r.status === "working" ? "Running now" : r.status === "waiting" ? "Waiting" : r.status)}</td>
+      <td class="mono">${esc(localDay(r.daily))}</td><td class="n">${r.usd ? money(r.usd) : "—"}</td><td class="n">${r.full_rewrites || "—"}${r.held ? ` <span class="note">(${r.held} held)</span>` : ""}</td><td class="n">${r.sections || "—"}</td>
+      <td>${esc(TL[r.times_like_this] || r.times_like_this || "—")}</td><td class="why">${esc(r.last_why || "")}</td></tr>`).join("") : `<tr><td colspan="9" class="note">${all.length ? "Nothing matches." : "No status loaded yet."}</td></tr>`;
+  }
+
+  const KIND = { daily: "Daily check", asked: "Update (by hand)", repair: "Repair", refresh: "Verdict check", times: "Times like this", calls: "Calls pass", history: "History pass", fetch: "Fetch", sector: "Sector run" };
+  function renderDays() {
+    const R = rows("cost_days").slice(0, 200);
+    $("dayrows").innerHTML = R.length ? R.map((r) => `<tr><td class="mono">${esc(localDay(r.date))}</td><td>${esc(r.sector)}</td><td>${r.urls?.[0] ? `<a href="${esc(r.urls[0])}" target="_blank" rel="noopener">${esc(KIND[r.kind] || r.kind)}</a>` : esc(KIND[r.kind] || r.kind)}${r.runs > 1 ? ` <span class="note">×${r.runs}</span>` : ""}</td>
+      <td class="n">${money(r.usd)}</td><td class="n">${r.kind === "daily" ? r.revised : "—"}</td><td class="n">${r.full_rewrites || "—"}</td><td class="n">${r.sections || "—"}</td><td class="n">${r.cooled || "—"}</td><td class="why">${esc(r.stopped || "")}</td></tr>`).join("") : `<tr><td colspan="9" class="note">No cost records yet: they start with the next GitHub run.</td></tr>`;
+  }
+
+  function renderControls(a, t) {
+    const trialOn = t?.state === "running" || t?.state === "scheduled", paused = a?.daily_paused;
+    pill("d-pill", trialOn ? `Trial · day ${t.day_number} of ${t.days_total}` : paused ? "Off" : a ? "On" : "—", trialOn ? "run" : paused ? "" : "ok");
+    set("d-line", trialOn ? `The daily check runs every day through ${localDay(t.until)}, then turns itself off. Keep them on to carry on afterwards.` : paused ? "Off: nothing updates on its own. Start a trial to see a week of checks and what they cost." : "On: the daily check runs every day after the daily fetch, with no end date.");
+    set("d-last", a?.daily_finished_at ? `${when(a.daily_finished_at)} · ${a.daily_result === "success" ? "finished" : a.daily_result || "stopped"}` : "—");
+    set("d-next", paused && !trialOn ? "off" : a?.daily_next_at ? `${when(a.daily_next_at)}, after the daily fetch` : "after today's daily fetch");
+    set("d-cur", a ? `${a.daily_sectors_current ?? "—"} of ${a.daily_sectors_with_analysis ?? "—"}${a.daily_sectors_behind ? ` · behind: ${a.daily_sectors_behind}` : ""}` : "—");
+    const pend = pending();
+    $("trial-start").disabled = !S.mcp || S.busy || pend || trialOn; $("d-on").disabled = !S.mcp || S.busy || pend || (!paused && !trialOn); $("d-off").disabled = !S.mcp || S.busy || pend || (paused && !trialOn);
+    $("trial-start").textContent = t?.state === "finished" || t?.state === "ended" ? "Start another 7-day trial" : "Start a 7-day trial";
+    const qs = a?.queue_state || "none", QL = { none: ["No queue", ""], stopped: ["Queue stopped", "bad"], finished: ["Queue done", "ok"], running: ["Queue running", "run"] }[qs] || [qs, ""];
+    pill("q-pill", QL[0], QL[1]); set("q-line", a?.queue_note || "Finishing everything does every waiting industry, then Times like this, then the 1M–12M calls.");
+    set("o-times", a ? `${a.with_times ?? "—"} of ${a.industries_done ?? "—"} industries${a.history_running ? " · running now" : ""}` : "—");
+    set("o-calls", a ? `${a.with_calls ?? "—"} have their own, ${a.lacking_calls ?? "—"} provisional${a.calls_running ? " · running now" : ""}` : "—");
+    set("o-queue", a ? `${a.industries_done} of ${a.industries_total} analyzed, ${a.industries_waiting} waiting` : "—");
+    $("finish").disabled = !S.mcp || S.busy || pend; $("calls-now").disabled = !S.mcp || S.busy || pend || !a?.lacking_calls || a?.calls_running; $("stop").disabled = !S.mcp || S.busy || pend || qs !== "running"; $("refresh").disabled = !S.mcp || S.busy || pend;
+    if (pend) set("action-msg", `${PEND[S.control.pending] || "Refreshing"}… (asked ${when(S.control.requested_at)}; this takes 2–5 minutes, and the page updates by itself)`);
+    else if (S.control?.done_at && !S.busy && !S.msgSticky) set("action-msg", `Last: ${String(S.control.last_action || "refresh").toLowerCase().replace(/_/g, " ")} done ${when(S.control.done_at)}. ${S.control.result || ""}`);
+    if (!S.mcp && !S.busy) set("action-msg", "The buttons need this page's permission to use Claude Code Remote: open it in Claude to use them.");
+  }
+
+  /** The balance: what the owner entered, minus what the runs have spent since (from the hourly spending record). */
+  function renderCredit(a) {
+    set("t-credit", a ? (a.credit === "OK" ? "Working" : a.credit) : "—"); $("t-credit").className = "v " + (a?.credit === "OK" ? "ok" : a?.credit === "Out of credit" ? "bad" : "");
+    set("t-credit-n", a ? `${a.credit_message || ""} Checked ${ago(a.updated_at)}.` : "—");
+    const t7 = a?.last_7d_usd; set("t-7d", money(t7)); set("t-7d-n", a ? `last 24 hours ${money(a.last_24h_usd)}` : "—");
+    const b = S.balance, sp = rows("spend").map((r) => ({ t: Date.parse(r.at), v: +r.total_usd })).filter((r) => !isNaN(r.t) && !isNaN(r.v)).sort((x, y) => x.t - y.t);
+    if (!b?.usd && b?.usd !== 0) { set("b-entered", "not yet"); set("b-since", "—"); set("b-now", "—"); set("t-bal", "—"); return; }
+    const at = Date.parse(b.at), base = [...sp].reverse().find((r) => r.t <= at) || sp[0], last = sp[sp.length - 1];
+    const since = base && last ? Math.max(0, last.v - base.v) : 0, est = b.usd - since;
+    set("b-entered", `${money(b.usd)} on ${when(b.at)}`); set("b-since", money(since)); set("b-now", money(est));
+    set("t-bal", money(est)); $("t-bal").className = "v " + (est < 25 ? "bad" : est < 75 ? "warn" : ""); $("t-bal-n").textContent = `${money(b.usd)} entered ${when(b.at)}, minus ${money(since)} spent since${est < 25 ? " · add credit soon" : ""}`;
+  }
+
+  function renderRuns() {
+    $("runs").innerHTML = rows("runs").slice(0, 25).map((r) => { const ok = r.result === "success", bad = r.result === "failure";
+      return `<tr><td class="mono">${esc(when(r.when))}</td><td>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.what || "run")}</a>` : esc(r.what || "run")}</td><td><span class="pill ${ok ? "ok" : bad ? "bad" : "run"}">${ok ? "Finished" : bad ? "Stopped" : esc(r.result || "Running")}</span></td></tr>`; }).join("") || `<tr><td colspan="3" class="note">—</td></tr>`;
+  }
+
+  function drawChart() {
+    const box = $("chart"), sp = rows("spend").map((r) => ({ t: Date.parse(r.at), v: +r.total_usd })).filter((r) => !isNaN(r.t) && !isNaN(r.v)).sort((a, b) => a.t - b.t);
+    if (sp.length < 2) { box.innerHTML = `<p class="note">The line starts once spending has been recorded twice.</p>`; return; }
+    const W = Math.max(280, box.clientWidth), H = box.clientHeight || 200, pl = 54, pb = 22, x0 = sp[0].t, x1 = sp[sp.length - 1].t, lo = sp[0].v, hi = sp[sp.length - 1].v || 1;
+    const X = (t) => pl + (W - pl - 8) * (t - x0) / Math.max(1, x1 - x0), Y = (v) => 8 + (H - pb - 8) * (1 - (v - lo) / Math.max(1, hi - lo));
+    const ticks = [lo, (lo + hi) / 2, hi].map((v) => `<line x1="${pl}" x2="${W - 8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end">$${Math.round(v).toLocaleString()}</text>`).join("");
+    const days = W < 520 ? [x0, x1] : [x0, (x0 + x1) / 2, x1];
+    const xl = days.map((t) => `<text x="${X(t)}" y="${H - 6}" text-anchor="middle">${new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</text>`).join("");
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Total spent on Claude over time">${ticks}${xl}<path d="${sp.map((r, i) => `${i ? "L" : "M"}${X(r.t).toFixed(1)},${Y(r.v).toFixed(1)}`).join("")}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  }
+  const chartRO = new ResizeObserver(() => drawChart()); chartRO.observe($("chart"));
+
+  // ---- actions (each fires the page's GitHub task with one word; it runs the job, then copies the status in)
+  const PEND = { TRIAL: "Starting the 7-day trial", DAILY_ON: "Turning the daily checks on", DAILY_OFF: "Turning the daily checks off", REFRESH: "Refreshing from GitHub", FINISH: "Starting: finish everything", STOP: "Stopping the queue", CALLS: "Starting the calls pass" };
+  const pending = () => !!(S.control?.pending && (!S.control.done_at || S.control.done_at < S.control.requested_at) && Date.now() - Date.parse(S.control.requested_at || 0) < 15 * 60000);
+  async function act(kind) {
+    if (!S.mcp || S.busy) return;
+    S.busy = true; S.msgSticky = false; render(); set("action-msg", `${PEND[kind]}…`);
+    try {
+      if (S.db) await S.db.collection("status").doc("control").set({ ...(S.control || {}), pending: kind, requested_at: new Date().toISOString() }).catch(() => {});
+      await S.mcp.callTool("Claude Code Remote", "fire_trigger", { trigger_id: TRIGGER, text: kind }, { cache: false });
+      set("action-msg", `${PEND[kind]}: Claude is on it. This takes 2–5 minutes; the page updates by itself.`); S.msgSticky = true;
+    } catch (e) {
+      const c = e?.code; S.msgSticky = true;
+      set("action-msg", c === "not_granted" || c === "declined" ? "This page isn't allowed to use Claude Code Remote yet. Allow it when your app asks, then press the button again."
+        : c === "server_not_connected" ? "Claude Code Remote isn't connected for you. Connect it in Claude's settings, then try again." : `That didn't go through (${c || "error"}). Try again in a minute.`);
+      if (S.db) S.db.collection("status").doc("control").set({ ...(S.control || {}), pending: null }).catch(() => {});
+    } finally { S.busy = false; render(); }
+  }
+  let confirmKind = null;
+  const ask = (kind, text) => { confirmKind = kind; set("confirm-text", text); $("confirm").hidden = false; $("confirm-yes").focus(); };
+  $("trial-start").addEventListener("click", () => ask("TRIAL", "Start the 7-day trial? The daily check runs every day for 7 days after the daily fetch, with no monthly budget (each sector stops at $1.50 an industry plus $2 a day). This panel shows each day's cost as it comes in. It turns itself off after the seventh day."));
+  $("d-on").addEventListener("click", () => ask("DAILY_ON", "Keep the daily checks on every day, with no end date? (No monthly budget during a trial; outside one, the usual $500 a month applies.)"));
+  $("d-off").addEventListener("click", () => ask("DAILY_OFF", "Turn the daily checks off? Nothing updates on its own until you turn them on again. The panel keeps this week's numbers."));
+  $("finish").addEventListener("click", () => ask("FINISH", "Finish everything still missing (waiting industries, then Times like this, then the 1M–12M calls), with no spending cap until it's done or the credit runs out?"));
+  $("confirm-no").addEventListener("click", () => { $("confirm").hidden = true; });
+  $("confirm-yes").addEventListener("click", () => { $("confirm").hidden = true; if (confirmKind) act(confirmKind); });
+  $("stop").addEventListener("click", () => act("STOP"));
+  $("calls-now").addEventListener("click", () => act("CALLS"));
+  $("refresh").addEventListener("click", () => act("REFRESH"));
+  $("bal-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault(); const v = num($("bal-in").value); if (v === null || v < 0) { set("action-msg", "Enter the balance as a number of dollars, like 182.40."); return; }
+    S.balance = { usd: v, at: new Date().toISOString() }; renderCredit(A());
+    if (S.db) await S.db.collection("status").doc("balance").set(S.balance).then(() => set("action-msg", "Balance saved.")).catch(() => set("action-msg", "Couldn't save the balance; try again."));
+  });
+  document.querySelectorAll("#rw-kind button").forEach((b) => b.addEventListener("click", () => { S.rwKind = b.dataset.k; S.rwN = 40; document.querySelectorAll("#rw-kind button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); renderRewrites(); }));
+  $("rw-q").addEventListener("input", () => { S.rwN = 40; renderRewrites(); });
+  $("rw-more").addEventListener("click", () => { S.rwN += 60; renderRewrites(); });
+  for (const id of ["q", "fsec", "fstate"]) $(id).addEventListener(id === "q" ? "input" : "change", renderIndustries);
+  document.querySelectorAll("th button[data-sort]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.sort; S.sortDir = k === S.sortKey ? -S.sortDir : (k === "usd" || k === "full_rewrites" || k === "sections" ? -1 : 1); S.sortKey = k; renderIndustries(); }));
+  $("secs").addEventListener("click", (ev) => { const b = ev.target.closest("[data-sec]"); if (!b) return; $("fsec").value = b.dataset.sec; $("fstate").value = ""; renderIndustries(); $("industries").scrollIntoView({ behavior: "smooth", block: "start" }); });
+
+  render();
+  (async () => {
+    const cl = window.claude;
+    const [db, mcp] = await Promise.all([cl?.use ? cl.use("db").catch(() => null) : null, cl?.use ? cl.use("mcp").catch(() => null) : null]);
+    S.db = db; S.mcp = mcp; render();
+    if (!db) { set("asof", "Open this page in Claude to see the status."); return; }
+    db.collection("status").onSnapshot((snap) => {
+      for (const d of snap.docs) { const v = d.data() || {}; if (d.id === "control") S.control = v; else if (d.id === "balance") S.balance = v; else { S.t[d.id] = Array.isArray(v.rows) ? v.rows : []; if (v.loaded_at && (!S.loadedAt || v.loaded_at > S.loadedAt)) S.loadedAt = v.loaded_at; } }
+      render();
+      // Opened with a status over an hour old: check GitHub once, by itself.
+      if (!S.autoChecked && S.mcp) { S.autoChecked = true; if (!pending() && (!S.loadedAt || Date.now() - Date.parse(S.loadedAt) > 60 * 60000)) act("REFRESH"); }
+    }, () => set("asof", "Couldn't read the status. Reload the page."));
+  })();
+}
+</script>
+</body></html>

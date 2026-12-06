@@ -113,6 +113,26 @@ prices, and `Daily.prevState` uses it, so the next analysis update still compare
 analysis update's refresh drops `base` and keeps `today`). The industry page shows it in the **Today** section
 (`todaySection`, after the snapshot). Next: a gatekeeper reads `today.signals` and rewrites only what's worth it.
 
+## The admin panel and the daily-check trial
+
+The admin panel is the "Industry Scorer admin" artifact (https://claude.ai/artifact/MU2LMdRA7Xh5RDWpybtcuu, formerly the
+runs page). Its source is `admin/index.html`, published with the Artifact tool (it isn't built by `web/build.py`). It reads the
+page database's collection `status`: one document per table in the status branch's `dash/` folder (written by `runner/queue.mjs`),
+copied in by the scheduled task `trig_01WqqKp8SiBj81r3ydjqwMG2` (its buttons fire it with REFRESH, TRIAL, DAILY_ON, DAILY_OFF,
+FINISH, CALLS or STOP), plus `control` (the task's state) and `balance` (the balance the owner typed in).
+- Costs: every daily-update run writes `out/ledger.json` (`run.mjs`: cost by step and by industry from the sampler's
+  `byIndustry`, what was rewritten and why, what the cool-down held) and pushes it to `ledger/<date>/<sector>-<run>-<attempt>.json`
+  in the status branch (`runner/tools/push-status.sh`); while running it pushes `live/<sector>.json` every 5 minutes.
+  `runner/lib/ledger.mjs` turns them into the tables `trial`, `cost_days`, `cost_industries`, `rewrites` and `live`.
+  Step labels carry the industry ("Daily update: Railroads"); in a daily update the section, rule-book and lead calls are
+  labelled `Analyst (...)`, `Rule book (...)` and `Lead strategist (...)` (labels never reach the prompts).
+- The trial (queue action `trial`): `control.daily_trial = {start, until}`; `daily-update.yml` runs after every finished
+  "Daily fetch" (`workflow_run`) while a trial is on or daily updates are on, with no monthly share during a trial (each
+  sector's stop is $1.50 an industry plus $2, `daily-plan.mjs` with TRIAL=1). Past its last day the trial turns daily updates off.
+- The cool-down (`Daily.coolDown`): a full rewrite asked for by the news alone (the quick model, or its request held
+  from an earlier day) waits until the last full rewrite is 7 days old; code's reasons (a 2.5x move, an important event,
+  the drift guard, the rolling rewrite) never wait. Held requests are listed in the day's `cooled`.
+
 ## Folded industries
 
 A few FMP industry labels hold only a handful of companies that plainly belong in a bigger industry (FMP files
