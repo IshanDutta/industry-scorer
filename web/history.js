@@ -38,6 +38,78 @@
     const levels = []; let L = 100; for (const r of rets) { L *= 1 + r; levels.push(L); }
     return { dates, rets, levels };
   }
+  /**
+   * The closest S&P 500 industry index (GICS code, on EODHD as SP500-<code>.INDX) for an FMP industry, used when FMP's
+   * own industry history comes back short. Only close matches are listed; an industry left out goes straight to its
+   * companies (companyLevel). The page checks the index is long enough and current before using it (the S&P 500
+   * Aluminum index, for one, stops in 2016 when Alcoa left the index).
+   */
+  const SP_INDEX = {
+    "Chemicals - Specialty": ["15101050", "Specialty Chemicals"], "Chemicals": ["151010", "Chemicals"], "Construction Materials": ["151020", "Construction Materials"],
+    "Steel": ["15104050", "Steel"], "Agricultural Inputs": ["15101030", "Fertilizers & Agricultural Chemicals"], "Gold": ["15104030", "Gold"], "Copper": ["15104025", "Copper"],
+    "Paper, Lumber & Forest Products": ["151050", "Paper & Forest Products"], "Aluminum": ["15104010", "Aluminum"], "Packaging & Containers": ["151030", "Containers & Packaging"],
+    "Internet Content & Information": ["502030", "Interactive Media & Services"], "Telecommunications Services": ["501010", "Diversified Telecommunication Services"],
+    "Entertainment": ["502020", "Entertainment"], "Advertising Agencies": ["50201010", "Advertising"], "Publishing": ["50201030", "Publishing"], "Broadcasting": ["50201020", "Broadcasting"],
+    "Specialty Retail": ["255040", "Specialty Retail"], "Auto - Manufacturers": ["251020", "Automobiles"], "Auto - Parts": ["251010", "Automobile Components"], "Restaurants": ["25301040", "Restaurants"],
+    "Travel Services": ["25301020", "Hotels, Resorts & Cruise Lines"], "Travel Lodging": ["25301020", "Hotels, Resorts & Cruise Lines"], "Home Improvement": ["25504030", "Home Improvement Retail"],
+    "Apparel - Retail": ["25504010", "Apparel Retail"], "Residential Construction": ["25201030", "Homebuilding"], "Auto - Dealerships": ["25504050", "Automotive Retail"],
+    "Gambling, Resorts & Casinos": ["25301010", "Casinos & Gaming"], "Apparel - Footwear & Accessories": ["25203030", "Footwear"], "Leisure": ["252020", "Leisure Products"],
+    "Apparel - Manufacturers": ["25203010", "Apparel, Accessories & Luxury Goods"], "Luxury Goods": ["25203010", "Apparel, Accessories & Luxury Goods"], "Furnishings, Fixtures & Appliances": ["25201020", "Home Furnishings"],
+    "Beverages - Non-Alcoholic": ["30201030", "Soft Drinks & Non-alcoholic Beverages"], "Household & Personal Products": ["303010", "Household Products"], "Packaged Foods": ["302020", "Food Products"],
+    "Food Confectioners": ["302020", "Food Products"], "Agricultural Farm Products": ["30202010", "Agricultural Products & Services"], "Tobacco": ["302030", "Tobacco"],
+    "Beverages - Alcoholic": ["30201010", "Brewers"], "Beverages - Wineries & Distilleries": ["30201020", "Distillers & Vintners"], "Food Distribution": ["30101020", "Food Distributors"],
+    "Grocery Stores": ["30101030", "Food Retail"], "Discount Stores": ["301010", "Consumer Staples Distribution & Retail"],
+    "Oil & Gas Integrated": ["10102010", "Integrated Oil & Gas"], "Oil & Gas Exploration & Production": ["10102020", "Oil & Gas Exploration & Production"], "Oil & Gas Refining & Marketing": ["10102030", "Oil & Gas Refining & Marketing"],
+    "Oil & Gas Midstream": ["10102040", "Oil & Gas Storage & Transportation"], "Oil & Gas Equipment & Services": ["101010", "Energy Equipment & Services"], "Oil & Gas Drilling": ["10101010", "Oil & Gas Drilling"], "Coal": ["10102050", "Coal & Consumable Fuels"],
+    "Banks - Diversified": ["40101010", "Diversified Banks"], "Banks - Regional": ["40101015", "Regional Banks"], "Asset Management": ["402030", "Capital Markets"], "Financial - Capital Markets": ["402030", "Capital Markets"],
+    "Financial - Data & Stock Exchanges": ["40203040", "Financial Exchanges & Data"], "Investment - Banking & Investment Services": ["40203020", "Investment Banking & Brokerage"],
+    "Insurance - Brokers": ["40301010", "Insurance Brokers"], "Insurance - Life": ["40301020", "Life & Health Insurance"], "Insurance - Diversified": ["40301030", "Multi-line Insurance"],
+    "Insurance - Property & Casualty": ["40301040", "Property & Casualty Insurance"], "Insurance - Reinsurance": ["40301050", "Reinsurance"], "Insurance - Specialty": ["403010", "Insurance"],
+    "Drug Manufacturers - General": ["352020", "Pharmaceuticals"], "Drug Manufacturers - Specialty & Generic": ["352020", "Pharmaceuticals"], "Medical - Pharmaceuticals": ["352020", "Pharmaceuticals"],
+    "Biotechnology": ["352010", "Biotechnology"], "Medical - Diagnostics & Research": ["352030", "Life Sciences Tools & Services"], "Medical - Devices": ["351010", "Health Care Equipment & Supplies"],
+    "Medical - Instruments & Supplies": ["351010", "Health Care Equipment & Supplies"], "Medical - Specialties": ["351010", "Health Care Equipment & Supplies"], "Medical - Care Facilities": ["35102020", "Health Care Facilities"],
+    "Medical - Healthcare Information Services": ["351030", "Health Care Technology"], "Medical - Healthcare Plans": ["35102030", "Managed Health Care"], "Medical - Distribution": ["35102010", "Health Care Distributors"],
+    "Aerospace & Defense": ["201010", "Aerospace & Defense"], "Industrial - Machinery": ["201060", "Machinery"], "Electrical Equipment & Parts": ["201040", "Electrical Equipment"],
+    "Engineering & Construction": ["201030", "Construction & Engineering"], "Industrial - Distribution": ["201070", "Trading Companies & Distributors"], "Integrated Freight & Logistics": ["203010", "Air Freight & Logistics"],
+    "Waste Management": ["20201050", "Environmental & Facilities Services"], "Airlines, Airports & Air Services": ["203020", "Passenger Airlines"], "Conglomerates": ["201050", "Industrial Conglomerates"],
+    "Trucking": ["20304020", "Trucking"], "Marine Shipping": ["203030", "Marine Transportation"], "Staffing & Employment Services": ["20202010", "Human Resource & Employment Services"],
+    "Consulting Services": ["20202020", "Research & Consulting Services"], "Railroads": ["20304010", "Rail Transportation"], "Agricultural - Machinery": ["20106020", "Agricultural & Farm Machinery"],
+    "Specialty Business Services": ["202010", "Commercial Services & Supplies"],
+    "REIT - Diversified": ["60101010", "Diversified REITs"], "REIT - Industrial": ["60101020", "Industrial REITs"], "REIT - Hotel & Motel": ["60101030", "Hotel & Resort REITs"],
+    "REIT - Office": ["60101040", "Office REITs"], "REIT - Healthcare Facilities": ["60101050", "Health Care REITs"], "REIT - Residential": ["60101060", "Residential REITs"],
+    "REIT - Retail": ["60101070", "Retail REITs"], "REIT - Specialty": ["60101080", "Specialized REITs"], "REIT - Mortgage": ["402040", "Mortgage REITs"],
+    "Real Estate - Development": ["60102030", "Real Estate Development"], "Real Estate - Services": ["60102040", "Real Estate Services"],
+    "Semiconductors": ["45301020", "Semiconductors"], "Software - Infrastructure": ["45103020", "Systems Software"], "Software - Application": ["45103010", "Application Software"],
+    "Consumer Electronics": ["452020", "Technology Hardware, Storage & Peripherals"], "Computer Hardware": ["452020", "Technology Hardware, Storage & Peripherals"], "Communication Equipment": ["452010", "Communications Equipment"],
+    "Hardware, Equipment & Parts": ["452030", "Electronic Equipment, Instruments & Components"], "Information Technology Services": ["451020", "IT Services"], "Technology Distributors": ["45203030", "Technology Distributors"],
+    "Electronic Gaming & Multimedia": ["50202020", "Interactive Home Entertainment"],
+    "Regulated Electric": ["551010", "Electric Utilities"], "Regulated Gas": ["551020", "Gas Utilities"], "Diversified Utilities": ["551030", "Multi-Utilities"], "Regulated Water": ["551040", "Water Utilities"],
+    "Independent Power Producers": ["551050", "Independent Power and Renewable Electricity Producers"], "Renewable Utilities": ["55105020", "Renewable Electricity"],
+  };
+  /** {ticker, name} of the S&P 500 index nearest an FMP industry on EODHD, or null. */
+  const spIndex = (industry) => { const x = SP_INDEX[industry]; return x ? { ticker: `SP500-${x[0]}.INDX`, name: `S&P 500 ${x[1]}` } : null; };
+  /** An EODHD price history is enough to stand in for the industry: over 400 days, and its last day within 10 days of today. */
+  const enoughHistory = (ser, today) => !!(ser?.dates?.length > 400 && today && (Date.parse(today) - Date.parse(ser.dates[ser.dates.length - 1])) / 864e5 <= 10);
+
+  /**
+   * The industry's level built from its own companies, for when FMP's industry series comes back short:
+   * list = [{dates, values, w}] (each company's adjusted closes and its weight, e.g. market cap). Each day's return is
+   * the weighted mean over the companies that have both that day and the day before (so a company listed later joins
+   * when it starts); a day's single-company move is capped at ±50% as a guard against a bad price. -> {dates, rets, levels}
+   */
+  function companyLevel(list) {
+    const cos = (list || []).filter((c) => c?.dates?.length > 1 && isNum(c.w) && c.w > 0).map((c) => { const m = new Map(); c.dates.forEach((d, i) => { const v = Number(c.values[i]); if (v > 0) m.set(String(d).slice(0, 10), v); }); return { m, w: c.w }; });
+    const all = [...new Set(cos.flatMap((c) => [...c.m.keys()]))].sort();
+    const dates = [], rets = [], levels = []; let L = 100;
+    for (let i = 1; i < all.length; i++) {
+      let num = 0, den = 0;
+      for (const c of cos) { const a = c.m.get(all[i - 1]), b = c.m.get(all[i]); if (a && b) { num += c.w * Math.max(-0.5, Math.min(0.5, b / a - 1)); den += c.w; } }
+      if (!den) continue;
+      if (!dates.length) { dates.push(all[i - 1]); rets.push(0); levels.push(L); }
+      const r = num / den; L *= 1 + r; dates.push(all[i]); rets.push(r); levels.push(L);
+    }
+    return { dates, rets, levels };
+  }
   /** FMP historical-industry-pe rows -> {dates, pe} for one exchange (positive, sane values only). */
   function peSeries(rows, exchange) {
     const pts = (rows || []).filter((r) => (!exchange || r.exchange === exchange) && Number(r.pe) > 0 && Number(r.pe) < 500).map((r) => [String(r.date).slice(0, 10), Number(r.pe)]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
@@ -196,7 +268,7 @@
     return L.join("\n");
   }
 
-  const History = { H, levelSeries, peSeries, drawdowns, analogs, valuation, seasonality, rateRegime, tracking, build, trailing, trailingByDate, peerTable, digest, quant };
+  const History = { H, levelSeries, companyLevel, spIndex, enoughHistory, SP_INDEX, peSeries, drawdowns, analogs, valuation, seasonality, rateRegime, tracking, build, trailing, trailingByDate, peerTable, digest, quant };
   if (typeof module !== "undefined" && module.exports) module.exports = History;
   else root.History = History;
 })(typeof window !== "undefined" ? window : globalThis);
