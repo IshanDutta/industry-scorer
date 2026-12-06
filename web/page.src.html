@@ -11962,7 +11962,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   }
   /** The window Performance is showing (its period buttons), for Times like this. */
   const twWinOf = (kind) => { const r = kind === "company" ? S.coRet || "1Y" : kind === "fund" ? S.fundRet || "1Y" : S.indRet || "1Y"; return r === "12M" ? "1Y" : r; };
-  /** An industry's daily level since 2008 (FMP's industry performance, weighted by exchange; else built from its largest companies), kept 6 hours. */
+  /** An industry's daily level since 2008 (FMP's industry performance, weighted by exchange; else the nearest S&P 500 index on EODHD; else built from its largest companies), kept 6 hours. */
   function twIndustrySeries(key) {
     return cached("twind:" + key, async () => {
       const d = S.industries[slug(key)], cons = d?.constituents || [];
@@ -11971,13 +11971,21 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       // A short answer is tried once more after a pause; if it's still short, say why (and don't keep the miss for 6 hours).
       let h, ls;
       for (let k = 0; k < 2; k++) { h = await fetchHistory(key, w); ls = History.levelSeries(h.perfRows, w); if (ls.dates.length > 400) break; if (!k) await sleep(5000); }
-      // FMP's industry series is short for a few industries every time (Medical - Specialties, Asset Management): build
-      // the level from the industry's 15 largest companies instead, weighted by size.
+      // FMP's industry series is short for a few industries every time (Medical - Specialties, Asset Management). Next try
+      // the nearest S&P 500 industry index on EODHD (it must be long enough and current); if that isn't enough either,
+      // build the level from the industry's 15 largest companies, weighted by size.
+      const spx = ls.dates.length <= 400 && S.eod ? History.spIndex(key) : null;
+      if (spx) {
+        const rows = await optionalEod(() => eodCall("get_historical_stock_prices", { ticker: spx.ticker, start_date: "2008-01-01", end_date: today() }), null);
+        const pts = (Array.isArray(rows) ? rows : []).map((r) => [String(r?.date || "").slice(0, 10), Number(r?.adjusted_close ?? r?.close)]).filter(([d, v]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && v > 0).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+        const ser = { dates: pts.map((p) => p[0]), values: pts.map((p) => p[1]) };
+        if (History.enoughHistory(ser, today())) { const out = { ...ser, basis: "index", source: spx.name }; (S.twIndSer ||= {})[key] = out; return out; }
+      }
       if (ls.dates.length <= 400) {
         const top = [...cons].filter((c) => c?.symbol).sort((a, b) => (b.market_cap || b.marketCap || 0) - (a.market_cap || a.marketCap || 0)).slice(0, 15), list = [];
         for (const c of top) { const sr = await optional(async () => toSeries(await fmp("chart", { endpoint: "historical-price-eod-dividend-adjusted", symbol: c.symbol, from_date: "2008-01-01", to_date: today() })), null); if (sr?.dates?.length > 60) list.push({ dates: sr.dates, values: sr.closes, w: Math.max(1, Number(c.market_cap || c.marketCap) || 1) }); }
         const cl = History.companyLevel(list);
-        if (cl.dates.length > 400) { const out = { dates: cl.dates, values: cl.levels, basis: "companies", n: list.length }; (S.twIndSer ||= {})[key] = out; return out; }
+        if (cl.dates.length > 400) { const out = { dates: cl.dates, values: cl.levels, basis: "companies", source: `its ${list.length} largest companies`, n: list.length }; (S.twIndSer ||= {})[key] = out; return out; }
       }
       if (ls.dates.length <= 400) throw new Error(`only ${ls.dates.length} days of the industry's price history came back from FMP (${h.perfRows.length} rows for ${Object.keys(w).join(" and ") || "no exchange"}${h.errs.length ? `; FMP said: ${h.errs.join(" / ")}` : ""})`);
       const out = { dates: ls.dates, values: ls.levels }; (S.twIndSer ||= {})[key] = out; return out;
@@ -11986,7 +11994,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   /** One industry's Times like this for every window, with the historian's notes (reused when the same stretches come back). */
   async function twIndustryAll(name, { call, mk, prev = null }) {
     const ind = await twIndustrySeries(name); if (!ind) return null;
-    const out = { date: today(), at: new Date().toISOString(), windows: {} };
+    const out = { date: today(), at: new Date().toISOString(), windows: {}, ...(ind.basis ? { basis: ind.basis, source: ind.source } : {}) };
     for (const win of Object.keys(TW_WIN)) {
       const R = Regimes.windowEpisodes({ ind, mk: mk || {}, months: TW_WIN[win], today: today() }); if (!R) continue;
       const old = prev?.windows?.[win], same = old?.N?.ends && old.N.ends.join() === R.episodes.map((e) => e.end).join();
@@ -12073,7 +12081,11 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       ${line(b, 'stroke="var(--bench)" stroke-width="1.75" stroke-dasharray="4 4"')}${line(a, 'stroke="var(--accent)" stroke-width="2.5"')}${dots(b, "var(--bench)")}${dots(a, "var(--accent)")}${endLab}</svg>
       <div class="legend"><span><i style="background:var(--accent)"></i>${esc(it)}</span><span><i class="dash" style="background:var(--bench)"></i>S&amp;P 500</span><span class="muted">% change from the end of the stretch</span></div></div>`;
   }
-  function twHTML(R, win, kind, key, N = null) {
+  /** Where an industry's long history came from when FMP's own was too short (shown above its Times like this). */
+  const twBasisNote = (kind, key) => { if (kind !== "industry") return ""; const b = S.twIndSer?.[key]?.basis ? S.twIndSer[key] : S.industries[slug(key)]?.twin; if (!b?.basis) return "";
+    return `<div class="small muted">FMP's price history for this industry is too short, so these stretches use ${b.basis === "index" ? `the ${esc(b.source)} index (from EODHD)` : `a size-weighted index of ${esc(b.source || "its largest companies")}`}.</div>`; };
+  function twHTML(R, win, kind, key, N = null) { return twBasisNote(kind, key) + twHTML0(R, win, kind, key, N); }
+  function twHTML0(R, win, kind, key, N = null) {
     if (!R?.episodes?.length) return `<div class="small muted">There isn't enough price history to find past ${TW_LAB[win]} stretches like this one.</div>`;
     const it = kind === "industry" ? "The industry" : key, its = kind === "industry" ? "The industry's" : key + "'s", lab = (k) => Regimes.wlabel(k, R.window).replace(/^It\b/, it).replace(/^Its\b/, its), lab2 = (k) => lab(k).replace(/^The industry's\b/, "its").replace(/^The industry\b/, "the industry"), HZ = [["1M", "1 month"], ["3M", "3 months"], ["6M", "6 months"], ["12M", "1 year"]];
     const sg = (v, u = "%") => (isNum(num(v)) ? `<b class="${v >= 0 ? "up" : "down"}">${v > 0 ? "+" : ""}${v}${u}</b>` : `<span class="muted">not yet</span>`);
