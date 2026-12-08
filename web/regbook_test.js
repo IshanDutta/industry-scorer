@@ -113,5 +113,20 @@ const today = "2026-10-18";
   const mSec = RB.bodyMatcher({ name: "SEC — Securities and Exchange Commission", levers: ["10-Q/10-K filing deadlines", "risk-factor disclosure", "merger registration (S-4/proxy)", "rule (proposed"] });
   assert.ok(mSec("The SEC declared the S-4 effective"), "matches by acronym");
   assert.ok(mSec("merger registration (s-4/proxy) filed"), "matches the bracketed lever");
+  // ---- a book saved under a body's older wording still belongs to it
+  assert.deepStrictEqual(RB.shortNames("EC / EMA — European Commission and European Medicines Agency"), ["EC", "EMA"]);
+  assert.deepStrictEqual(RB.shortNames("NAIC / State insurance departments (e.g., NYDFS, Texas DOI)"), ["NAIC"], "only the part before the bracket");
+  const saved = [{ key: "fda-us-food-and-drug-administration", body: "FDA — US Food and Drug Administration" },
+    { key: "ema-european-medicines-agency-chmp", body: "EMA — European Medicines Agency (CHMP)" },
+    { key: "cms-centers-for-medicare-and-medicaid-services", body: "CMS — Centers for Medicare & Medicaid Services" },
+    { key: "barda-x", body: "BARDA — Biomedical Advanced Research and Development Authority" }];
+  const now = [{ name: "FDA — U.S. Food and Drug Administration" }, { name: "CMS — Centers for Medicare & Medicaid Services" },
+    { name: "EC / EMA — European Commission and European Medicines Agency" }, { name: "PMDA — Pharmaceuticals and Medical Devices Agency" }];
+  assert.deepStrictEqual(RB.matchBooks(now, saved), { "fda-u-s-food-and-drug-administration": "fda-us-food-and-drug-administration",
+    "ec-ema-european-commission-and-european-medicines-agency": "ema-european-medicines-agency-chmp" }, "reworded names pair; exact keys and new bodies don't");
+  assert.deepStrictEqual(RB.matchBooks([{ name: "FTC — Federal Trade Commission" }, { name: "FTC/DOJ — merger review" }], [{ key: "ftc-old", body: "FTC — Federal Trade Commission (old)" }]),
+    { "ftc-federal-trade-commission": "ftc-old" }, "a book goes to one body at most");
+  assert.deepStrictEqual(RB.matchBooks([{ name: "SEC — Securities and Exchange Commission" }], [{ key: "a", body: "SEC — one" }, { key: "b", body: "SEC — two" }]), {}, "a tie pairs nothing");
+  assert.deepStrictEqual(RB.matchBooks([{ name: "Federal Reserve Board" }], [{ key: "frb", body: "FRB — Federal Reserve Board" }]), {}, "no short name, no pairing");
   console.log("regbook tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });

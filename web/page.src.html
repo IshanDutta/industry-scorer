@@ -3100,7 +3100,13 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
 
   // ------------------------------------------------------------- regulatory rule books (bodies that matter)
   const regBodies = (name) => rep(name, "reg")?.result?.regulators || [];
-  const bookDoc = (name, key) => S.regbooks[`${slug(name)}--${key}`] || null;
+  // A book saved under a body's older wording still counts as that body's book (RegBook.matchBooks).
+  const bookDoc = (name, key) => {
+    const pre = `${slug(name)}--`; if (S.regbooks[pre + key]) return S.regbooks[pre + key];
+    const books = Object.entries(S.regbooks).filter(([k]) => k.startsWith(pre)).map(([k, v]) => ({ key: k.slice(pre.length), body: v?.body }));
+    const alias = books.length ? RegBook.matchBooks(regBodies(name), books)[key] : null;
+    return (alias && S.regbooks[pre + alias]) || null;
+  };
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   /** Fact-check a rule book or verdict (a working copy of `raw`); holds back numeric claims if the check can't run. */
@@ -4701,7 +4707,12 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       if (!(await idbPut(k, v))) throw new Error("This browser couldn't store the results (it may be out of space).");
       if (k.startsWith("run:") && v?.industry?.summary) { const sl = k.slice(4); const i = idx.findIndex((x) => x.slug === sl); // Sector runs before Nov 2026 saved "macro" as missing even when the macro report was there (it checked the page's macro, not the industry's own).
         const macroOk = v.__lite ? v.__lite.macro : !!v.reports?.[`${sl}--macro`]?.result && !v.reports[`${sl}--macro`].result.partial && v.macro?.rows?.length;
-        const e = { slug: sl, name: v.name, saved_at: v.saved_at, missing: (v.missing || []).filter((m) => !(m === "macro" && macroOk) && !(m === "research" && v.__lite?.research)), running: false };
+        // Jobs before the reworded-name fix saved "rulebooks" as missing when a book was only saved under a body's older wording.
+        const booksOk = !!v.regbooks && (() => { const bodies = v.reports?.[`${sl}--reg`]?.result?.regulators || [], pre = `${sl}--`;
+          const books = Object.entries(v.regbooks).filter(([bk]) => bk.startsWith(pre)).map(([bk, x]) => ({ key: bk.slice(pre.length), body: x?.body }));
+          const alias = RegBook.matchBooks(bodies, books), fail = v.regFail || {};
+          return bodies.every((b) => { const bk = RegBook.bodyKey(b.name); return v.regbooks[pre + bk] || alias[bk] || fail[bk]; }); })();
+        const e = { slug: sl, name: v.name, saved_at: v.saved_at, missing: (v.missing || []).filter((m) => !(m === "macro" && macroOk) && !(m === "research" && v.__lite?.research) && !(m === "rulebooks" && booksOk)), running: false };
         if (i >= 0) idx[i] = e; else idx.unshift(e); n++; S.savedAt[sl] = v.saved_at; }
     }
     // A sector too big for one file comes in parts; only the part with the sector record sets it.

@@ -5841,6 +5841,40 @@ Sizes: 4-8 regulators, 0-8 policy items, 0-8 litigation items, 0-8 deals. Empty 
     return (text) => { const t = String(text || ""); return !!((reAcr && reAcr.test(t)) || (reTxt && reTxt.test(t))); };
   }
 
+  // ------------------------------------------------------------------ finding a body's book under an older name
+  /**
+   * A body's short name: its capital-letter abbreviations before " — " (or before "(" when there's no dash),
+   * e.g. "FDA — U.S. Food and Drug Administration" → ["FDA"], "EC / EMA — ..." → ["EC", "EMA"].
+   */
+  function shortNames(name) {
+    const n = String(name || "");
+    const head = /\s[—–-]\s/.test(n) ? n.split(/\s+[—–-]\s+/)[0] : n.split("(")[0];
+    return [...new Set((head.match(/\b[A-Z][A-Z&]{1,7}\b/g) || []).filter((a) => !STOP.has(a)))];
+  }
+  /**
+   * Daily rewrites reword regulator names ("FDA — US Food..." becomes "FDA — U.S. Food..."), so a book saved under the
+   * old wording no longer matches by key. Pair each body that has no book under its own key with a saved book whose short
+   * names contain, or are contained in, the body's own; each book goes to one body at most, and a tie pairs nothing.
+   * bodies: [{ name }]; books: [{ key, body }]. Returns { bodyKey: bookKey } for the bodies it pairs.
+   */
+  function matchBooks(bodies, books) {
+    const out = {}, list = (books || []).filter((b) => b && b.key);
+    const keys = (bodies || []).map((b) => bodyKey(b?.name));
+    const taken = new Set(keys.filter((k) => list.some((b) => b.key === k)));
+    (bodies || []).forEach((b, i) => {
+      const k = keys[i]; if (taken.has(k) && list.some((x) => x.key === k)) return;
+      const mine = shortNames(b?.name); if (!mine.length) return;
+      const fits = list.filter((x) => !taken.has(x.key)).map((x) => {
+        const theirs = shortNames(x.body); if (!theirs.length) return null;
+        const shared = mine.filter((a) => theirs.includes(a)).length;
+        return shared && (shared === mine.length || shared === theirs.length) ? { key: x.key, shared } : null;
+      }).filter(Boolean).sort((a, c) => c.shared - a.shared);
+      if (!fits.length || (fits[1] && fits[1].shared === fits[0].shared)) return;
+      out[k] = fits[0].key; taken.add(fits[0].key);
+    });
+    return out;
+  }
+
   // ------------------------------------------------------------------ pre-search (code, deterministic)
   /**
    * The past year's coverage of one body, for the industry's largest companies:
@@ -6241,7 +6275,7 @@ Reply with ONLY JSON: {"results": [{"id": "C1", "label": "verified", "quote": ".
       today: body.current || "", last_12_months: [], next_12_months: { analysis: "", events: [] }, examples: [], bottom_line: "Rebuild this rule book to get the specific, cited instruments." }], sources: [] };
   }
 
-  const RegBook = { CATEGORIES, STATUSES, SEVERITY, SECTIONS, MAX_SOURCES, bodyKey, prefixFor, bodyMatcher, preSearch, buildTools, bookPrompt, listPrompt, rulePrompt, repairJson, verdictPrompt, cleanBook, cleanVerdict,
+  const RegBook = { CATEGORIES, STATUSES, SEVERITY, SECTIONS, MAX_SOURCES, bodyKey, prefixFor, bodyMatcher, shortNames, matchBooks, preSearch, buildTools, bookPrompt, listPrompt, rulePrompt, repairJson, verdictPrompt, cleanBook, cleanVerdict,
     sentences, claimsFor, bookSpec, verdictSpec, factcheckPrompt, applyFactcheck, holdBack, genericFallback };
   if (typeof module !== "undefined" && module.exports) module.exports = RegBook;
   else root.RegBook = RegBook;
@@ -18050,7 +18084,13 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
 
   // ------------------------------------------------------------- regulatory rule books (bodies that matter)
   const regBodies = (name) => rep(name, "reg")?.result?.regulators || [];
-  const bookDoc = (name, key) => S.regbooks[`${slug(name)}--${key}`] || null;
+  // A book saved under a body's older wording still counts as that body's book (RegBook.matchBooks).
+  const bookDoc = (name, key) => {
+    const pre = `${slug(name)}--`; if (S.regbooks[pre + key]) return S.regbooks[pre + key];
+    const books = Object.entries(S.regbooks).filter(([k]) => k.startsWith(pre)).map(([k, v]) => ({ key: k.slice(pre.length), body: v?.body }));
+    const alias = books.length ? RegBook.matchBooks(regBodies(name), books)[key] : null;
+    return (alias && S.regbooks[pre + alias]) || null;
+  };
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   /** Fact-check a rule book or verdict (a working copy of `raw`); holds back numeric claims if the check can't run. */
@@ -19651,7 +19691,12 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       if (!(await idbPut(k, v))) throw new Error("This browser couldn't store the results (it may be out of space).");
       if (k.startsWith("run:") && v?.industry?.summary) { const sl = k.slice(4); const i = idx.findIndex((x) => x.slug === sl); // Sector runs before Nov 2026 saved "macro" as missing even when the macro report was there (it checked the page's macro, not the industry's own).
         const macroOk = v.__lite ? v.__lite.macro : !!v.reports?.[`${sl}--macro`]?.result && !v.reports[`${sl}--macro`].result.partial && v.macro?.rows?.length;
-        const e = { slug: sl, name: v.name, saved_at: v.saved_at, missing: (v.missing || []).filter((m) => !(m === "macro" && macroOk) && !(m === "research" && v.__lite?.research)), running: false };
+        // Jobs before the reworded-name fix saved "rulebooks" as missing when a book was only saved under a body's older wording.
+        const booksOk = !!v.regbooks && (() => { const bodies = v.reports?.[`${sl}--reg`]?.result?.regulators || [], pre = `${sl}--`;
+          const books = Object.entries(v.regbooks).filter(([bk]) => bk.startsWith(pre)).map(([bk, x]) => ({ key: bk.slice(pre.length), body: x?.body }));
+          const alias = RegBook.matchBooks(bodies, books), fail = v.regFail || {};
+          return bodies.every((b) => { const bk = RegBook.bodyKey(b.name); return v.regbooks[pre + bk] || alias[bk] || fail[bk]; }); })();
+        const e = { slug: sl, name: v.name, saved_at: v.saved_at, missing: (v.missing || []).filter((m) => !(m === "macro" && macroOk) && !(m === "research" && v.__lite?.research) && !(m === "rulebooks" && booksOk)), running: false };
         if (i >= 0) idx[i] = e; else idx.unshift(e); n++; S.savedAt[sl] = v.saved_at; }
     }
     // A sector too big for one file comes in parts; only the part with the sector record sets it.
