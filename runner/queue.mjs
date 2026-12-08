@@ -101,21 +101,26 @@ async function credit() {
     return { ok: null, message: `Credit check: HTTP ${r.status}.`, checked_at: now };
   } catch (e) { return { ok: null, message: `Credit check failed: ${e.message}`, checked_at: now }; }
 }
-/** Anthropic's own cost report (needs an Admin key): this month and the last 30 days, in dollars. */
+/** Anthropic's own cost report (needs an Admin key): this month and the last 30 days, in dollars, and each day's total. */
+let orgCostDays = [];
 async function costReport() {
   if (!env.ANTHROPIC_ADMIN_KEY) return null;
-  const sum = async (from) => { let total = 0, page = null;
+  const sum = async (from, days = null) => { let total = 0, page = null;
     for (let k = 0; k < 10; k++) {
       const u = new URL("https://api.anthropic.com/v1/organizations/cost_report"); u.searchParams.set("starting_at", from); u.searchParams.set("limit", "31"); if (page) u.searchParams.set("page", page);
       const r = await fetch(u, { headers: { "x-api-key": env.ANTHROPIC_ADMIN_KEY, "anthropic-version": "2023-06-01" } });
       if (!r.ok) throw new Error(`cost report HTTP ${r.status}`);
       const j = await r.json();
-      for (const b of j.data || []) for (const x of b.results || []) total += Number(x.amount) || 0; // amounts are in cents
+      for (const b of j.data || []) { let bt = 0; for (const x of b.results || []) bt += Number(x.amount) || 0; total += bt; // amounts are in cents
+        if (days && b.starting_at) { const d = String(b.starting_at).slice(0, 10); days[d] = (days[d] || 0) + bt / 100; } }
       if (!j.has_more) break; page = j.next_page;
     }
     return r2(total / 100); };
   try {
     const d = new Date(), month = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(), d30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10) + "T00:00:00Z";
+    const days = {}, d60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10) + "T00:00:00Z";
+    await sum(d60, days); // every day of the last 60: what the whole account spent (the Admin tab's balance counts from these)
+    orgCostDays = Object.entries(days).map(([date, usd]) => ({ date, usd: r2(usd) })).sort((x, y) => (x.date < y.date ? -1 : 1));
     const out = { month_to_date: await sum(month), last_30_days: await sum(d30), checked_at: now };
     if (env.CREDIT_BALANCE_AT) out.since_balance = await sum(new Date(env.CREDIT_BALANCE_AT).toISOString());
     return out;
@@ -413,7 +418,7 @@ W("account", [{ updated_at: now, credit: cred.ok === true ? "OK" : cred.ok === f
   const runningIds = REPO ? new Set(dailyRuns.filter((r) => r.status !== "completed").map((r) => String(r.databaseId))) : null;
   const L = ledgerTables({ entries: readLedger(statusDir), trial: control.daily_trial || null, live: readLive(statusDir), runningIds, today: now.slice(0, 10), now, sectorOf });
   W("trial", L.trial.map((t) => ({ ...t, daily_paused: !!control.daily_paused })));
-  W("cost_days", L.cost_days); W("cost_industries", L.cost_industries); W("rewrites", L.rewrites); W("live", L.live); W("ledger", L.ledger); W("checks", L.checks);
+  W("cost_days", L.cost_days); W("cost_industries", L.cost_industries); W("rewrites", L.rewrites); W("live", L.live); W("ledger", L.ledger); W("checks", L.checks); W("org_cost_days", orgCostDays);
 }
 console.log(`Status: ${status.totals.done} of ${status.totals.industries} industries done, ${status.totals.working} working, ${status.totals.waiting} waiting · tracked spend $${tot} · credit: ${cred.message}`);
 for (const l of log) console.log(l);

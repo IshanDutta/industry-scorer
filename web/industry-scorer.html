@@ -1705,6 +1705,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
 .adm-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; justify-content: space-between; }
 .adm-head h2 { margin: 0; }
 .adm-head .pill { justify-self: start; }
+.adm-empty { padding: 8px 4px; display: grid; gap: 8px; }
+.adm-how summary { cursor: pointer; color: var(--accent); } .adm-how ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; }
 #adm .seg button[aria-pressed="true"] .muted { color: inherit; opacity: .75; }
 .adm-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .adm-msg { margin: 0; font-size: 13px; color: var(--muted); }
@@ -26618,7 +26620,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     return k === 0 ? `today ${hm}` : k === -1 ? `yesterday ${hm}` : `${t.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${hm}`; };
   const admAgo = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return !isFinite(m) ? "" : m < 60 ? `${Math.max(1, m)} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
   const ADM_KC = { "Quick read of the day": "#86c6ff", "Updates to the story": "var(--pos)", "Section rewrites": "var(--c4)", "Full rewrites": "var(--accent)", "Calls and outlook": "var(--c3)", "Times like this": "#7fb7ad",
-    "Compare and analyses": "#d48fd0", "Section and full rewrites (not itemized)": "#5f7778", "Other": "#3f5659" };
+    "Compare and analyses": "#d48fd0", "Section and full rewrites (not itemized)": "#5f7778", "Other": "#3f5659", "Not itemized": "#4a6163" };
   /** The kind of work a step was (the runs' step names; the same grouping as runner/lib/ledger.mjs). */
   function admKind(step, industryJob = true) {
     const s = String(step || ""); if (!industryJob) return "Compare and analyses";
@@ -26641,6 +26643,30 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (k === "all") return { k, from: "0000", to: "9999", label: "everything recorded" };
     return { k: "7d", from: addD(td, -6), to: td, label: "the last 7 days" };
   }
+  /** What the industry runs spent each UTC day, from the running total the status job saves every hour (from Nov 4 on;
+   *  complete, but not split by sector or industry). */
+  function admSpendDays() {
+    const a = admS(); if (a.spendDays && a.spendDaysOf === a.t.spend) return a.spendDays;
+    const sp = admRows("spend").map((r) => ({ t: Date.parse(r.at), v: +r.total_usd })).filter((r) => !isNaN(r.t) && isNum(r.v)).sort((x, y) => x.t - y.t), out = {};
+    for (let i = 1; i < sp.length; i++) { const d = sp[i].v - sp[i - 1].v; if (d > 0.004) { const k = new Date(sp[i].t).toISOString().slice(0, 10); out[k] = (out[k] || 0) + d; } }
+    a.spendDaysOf = a.t.spend; a.spendDays = out; return out;
+  }
+  /** What the industry runs spent after a moment, from the same running total. */
+  function admSpendSince(ms) {
+    const sp = admRows("spend").map((r) => ({ t: Date.parse(r.at), v: +r.total_usd })).filter((r) => !isNaN(r.t) && isNum(r.v)).sort((x, y) => x.t - y.t);
+    if (!sp.length) return 0; let base = sp[0]; for (const r of sp) if (r.t <= ms) base = r; return Math.max(0, sp[sp.length - 1].v - base.v);
+  }
+  /** The whole account's spending each day, from Anthropic's own cost report (only with an Admin key on GitHub). */
+  const admOrgDays = () => Object.fromEntries(admRows("org_cost_days").map((r) => [r.date, +r.usd || 0]));
+  /** Every GitHub job's spending from one day to another: the industry runs (running total, or the job list where it holds more)
+   *  plus Compare and analyses. */
+  function admSpent(from, to) {
+    const L = admRows("ledger").filter((e) => e.date >= from && e.date <= to), acc = admRows("account")[0];
+    const ind = L.filter((e) => e.industry_job).reduce((x, e) => x + (+e.usd || 0), 0), other = L.filter((e) => !e.industry_job).reduce((x, e) => x + (+e.usd || 0), 0);
+    let runs = 0; for (const [d, v] of Object.entries(admSpendDays())) if (d >= from && d <= to) runs += v;
+    if (from === "0000" && isNum(num(acc?.tracked_total_usd))) runs = Math.max(runs, +acc.tracked_total_usd);
+    return { runs: Math.max(runs, ind), itemized: ind, other, total: Math.max(runs, ind) + other };
+  }
   /** Totals over the window from the job list: by sector, industry, kind of work and day. */
   function admAgg(w) {
     const L = admRows("ledger").filter((e) => e.date >= w.from && e.date <= w.to);
@@ -26656,6 +26682,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
         for (const [st, sv] of Object.entries(v.steps || {})) { const k = admKind(st); x.kinds[k] = (x.kinds[k] || 0) + sv; }
       }
     }
+    const sp = admSpent(w.from, w.to); out.grand = sp.total; out.unsplit = Math.max(0, sp.runs - sp.itemized);
     return out;
   }
   const admPending = () => { const c = admS().control; return !!(c?.pending && (!c.done_at || c.done_at < c.requested_at) && Date.now() - Date.parse(c.requested_at || 0) < 15 * 60000); };
@@ -26698,6 +26725,14 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       <div class="adm-acts"><button type="button" class="primary" data-adm="act" data-k="REFRESH" ${!S.mcp || a.busy || admPending() ? "disabled" : ""}>Get the latest</button></div></div>
       <p class="adm-msg" role="status" aria-live="polite">${esc(admPending() ? `${ADM_PEND[a.control.pending] || "Working"}… (asked ${admWhen(a.control.requested_at)}; 2–5 minutes, then this tab updates by itself)` : a.msg || (a.control?.done_at ? `Last: ${String(a.control.last_action || "refresh").toLowerCase().replace(/_/g, " ")} done ${admWhen(a.control.done_at)}. ${a.control.result || ""}` : ""))}</p>
       ${a.confirm ? admConfirm(a.confirm) : ""}</section>`;
+    if (!Object.keys(a.t).length) { // nothing brought in yet: say what's happening instead of showing empty sections
+      const pend = admPending(), asked = a.control?.requested_at, stale = asked && !pend && !(a.control?.done_at > asked);
+      el.innerHTML = `${head}<section class="panel"><div class="adm-empty">${!a.ready && !a.noDb ? "<p>Reading the admin data…</p>"
+        : pend ? `<p><b>Bringing in GitHub's figures.</b> Claude was asked ${esc(admAgo(asked))}; it starts the status job on GitHub, waits for it, and copies every table here. This takes 2–5 minutes and the tab fills in by itself.</p>`
+        : stale ? `<p><b>The copy didn't finish.</b> Claude was asked ${esc(admAgo(asked))} but nothing came back (the task may have stopped early). Press Get the latest to try again.</p>`
+        : `<p>No admin data yet. Press <b>Get the latest</b>: Claude copies GitHub's figures in, in 2–5 minutes.</p>`}</div></section>`;
+      return;
+    }
     const secs = [admMoney(acc, g, w), admChecks(acc, t), admLive(acc), admLast(), admCosts(g, w), admInd(g, w), admKinds(g, w), admDays(g, w), admJobsSec(g, w), admRewrites(w), admSectors(acc, g, w), admRuns(), admOther(acc)];
     const groups = [{ label: "Money", items: [["adm-money", "Credit & spending"]] },
       { label: "Daily checks", items: [["adm-checks", "The trial"], ["adm-live", "Running now"], ["adm-last", "What it checked"]] },
@@ -26724,10 +26759,20 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   /** Money: whether the key works, the balance estimate (what the owner entered, minus what every job recorded since), and spending. */
   function admMoney(acc, g, w) {
     const a = admS(), b = a.balance, L = admRows("ledger"), td = utcToday();
-    const sum = (f) => L.filter(f).reduce((s, e) => s + (+e.usd || 0), 0);
-    const today = sum((e) => e.date === td), d7 = sum((e) => e.date >= addD(td, -6)), d30 = sum((e) => e.date >= addD(td, -29));
-    let est = null, since = 0;
-    if (b && isNum(num(b.usd))) { since = sum((e) => Date.parse(e.at) > Date.parse(b.at)); est = b.usd - since; }
+    const sum = (f) => L.filter(f).reduce((s, e) => s + (+e.usd || 0), 0), O = admOrgDays(), org = Object.keys(O).length > 0;
+    // With an Admin key on GitHub, Anthropic's own report: everything the account spent (GitHub, the Console, Claude Code on the key).
+    const orgSum = (from, to) => Object.entries(O).reduce((x, [d, v]) => x + (d >= from && d <= to ? v : 0), 0);
+    const per = (from) => (org ? Math.max(orgSum(from, td), admSpent(from, td).total) : admSpent(from, td).total);
+    const today = per(td), d7 = per(addD(td, -6)), d30 = per(addD(td, -29));
+    let est = null, since = 0, srcNote = "";
+    if (b && isNum(num(b.usd))) {
+      const at = Date.parse(b.at), atDay = new Date(at).toISOString().slice(0, 10), frac = (at - Date.parse(atDay + "T00:00:00Z")) / 864e5;
+      const gh = admSpendSince(at) + sum((e) => !e.industry_job && Date.parse(e.at) > at), ghL = sum((e) => e.industry_job && Date.parse(e.at) > at);
+      const github = Math.max(gh, ghL + sum((e) => !e.industry_job && Date.parse(e.at) > at));
+      const whole = org ? orgSum(addD(atDay, 1), td) + (O[atDay] || 0) * (1 - frac) : 0;
+      since = Math.max(github, whole); est = b.usd - since;
+      srcNote = org && whole >= github ? "everything the account spent since (Anthropic's cost report)" : "what the GitHub jobs spent since";
+    }
     const first = L.length ? L.reduce((m, e) => (e.date < m ? e.date : m), "9999") : null;
     const keyTone = acc?.credit === "OK" ? "ok" : acc?.credit === "Out of credit" ? "bad" : "";
     const t = admRows("trial")[0], dailyDays = {}; for (const e of L) if (e.kind === "daily" && e.date >= addD(td, -6)) dailyDays[e.date] = (dailyDays[e.date] || 0) + (+e.usd || 0);
@@ -26735,14 +26780,18 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     return admSec("adm-money", "Credit & spending", "what's left, and what the GitHub jobs spent", `
       <div class="adm-tiles">
         ${admTile("API key", acc ? (acc.credit === "OK" ? "Working" : esc(acc.credit || "Unknown")) : "—", acc ? `${esc(acc.credit_message || "")} Checked ${esc(admAgo(acc.updated_at))}.` : "", keyTone)}
-        ${admTile("Estimated balance", est === null ? "—" : admUsd(est), est === null ? "Enter your balance below to see it." : `${admUsd(b.usd)} entered ${esc(admWhen(b.at))}, minus ${admUsd(since)} spent since${est < 25 ? " · add credit soon" : ""}`, est === null ? "" : est < 25 ? "bad" : est < 75 ? "warn" : "")}
-        ${admTile("Spent today", admUsd(today), "every GitHub job, UTC day")}
+        ${admTile("Balance", est === null ? (acc?.credit === "Out of credit" ? "$0" : "Not set") : admUsd(est), est === null ? (acc?.credit === "Out of credit" ? "The key is out of credit: add credit in the Console." : "Type the Console's figure below once; from then on it counts down by itself.") : `${admUsd(b.usd)} on ${esc(admWhen(b.at))}, minus ${admUsd(since)}: ${srcNote}${est < 25 ? " · add credit soon" : ""}`, est === null ? (acc?.credit === "Out of credit" ? "bad" : "") : est < 25 ? "bad" : est < 75 ? "warn" : "")}
+        ${admTile("Spent today", admUsd(today), org ? "the whole account, UTC day" : "every GitHub job, UTC day")}
         ${admTile("Last 7 days", admUsd(d7), `${admUsd(d30)} in the last 30 days`)}
         ${admTile("Daily checks a month", avg === null ? "—" : admUsd(avg * 30, 0), avg === null ? "after the first daily check" : `${admUsd(avg)} a day × 30, from ${nd} day${nd === 1 ? "" : "s"}`)}
         ${admTile("All time (industry runs)", admUsd(acc?.tracked_total_usd), "everything the industry runs have recorded since the start")}
       </div>
       <form class="adm-form" data-adm="bal"><label class="small muted" for="adm-bal">Your balance now, from <a href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">the Anthropic Console</a> (Plans &amp; Billing)</label><input id="adm-bal" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 182.40" aria-label="Balance in dollars"><button type="submit" class="primary">Save</button></form>
-      <div class="small muted">Anthropic doesn't let a key read the balance, so this estimates it from what you enter. Every GitHub job records its own Claude cost (daily checks, updates, repairs, sector runs, Compare, company and fund analyses)${first ? `; the records start ${esc(admDay(first))}` : ""}. What you do on this page with your own Claude isn't billed to the key. Enter the Console's figure again now and then to keep it exact.</div>`);
+      <div class="small muted">Anthropic has no way for a key or a page to read the balance (only the Console shows it), so the tab counts down from the figure you type in. ${org ? "It subtracts Anthropic's own report of everything the account spent, so it stays exact until you add credit; type the new figure after a top-up." : `It subtracts what every GitHub job recorded (daily checks, updates, repairs, sector runs, Compare, company and fund analyses)${first ? `, itemized from ${esc(admDay(first))}` : ""}. To count everything the account spends (the Console and Claude Code too), add an Admin key on GitHub (see below).`} What you do on this page with your own Claude isn't billed to the key.</div>
+      ${org ? "" : `<details class="adm-how"><summary class="small">Make the balance exact: add an Admin key (2 minutes)</summary><ol class="small">
+        <li>In the Console, open <a href="https://console.anthropic.com/settings/admin-keys" target="_blank" rel="noopener">Settings → Admin keys</a> and create a key (only for reading costs).</li>
+        <li>On GitHub, open <a href="https://github.com/IshanDutta/industry-scorer/settings/secrets/actions" target="_blank" rel="noopener">the repository's Actions secrets</a> and add it as <code>ANTHROPIC_ADMIN_KEY</code>.</li>
+        <li>Press Get the latest. From then on the tab subtracts everything the account spends, not only the GitHub jobs.</li></ol></details>`}`);
   }
 
   /** The trial: day-by-day cost stacked by kind of work, the counts, and the on/off controls. */
@@ -26813,11 +26862,17 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   }
 
   function admCosts(g, w) {
-    const S2 = Object.values(g.sectors).sort((x, y) => y.usd - x.usd), max = Math.max(0.01, ...S2.map((s) => s.usd));
+    let S2 = Object.values(g.sectors);
+    if (w.k === "all") { // everything: each sector's own running total (kept since its first run), with the itemized counts beside it
+      const by = Object.fromEntries(S2.map((s) => [s.sector, s]));
+      S2 = [...admRows("sectors").filter((r) => isNum(num(r.spend_usd))).map((r) => { const x = by[r.sector] || {}; return { sector: r.sector, usd: Math.max(+r.spend_usd, x.usd || 0), daily: x.daily || 0, hand: Math.max(+r.spend_usd, x.usd || 0) - (x.daily || 0), jobs: x.jobs || 0, full: x.full || 0, sections: x.sections || 0, held: x.held || 0, industry_job: true }; }),
+        ...S2.filter((s) => !s.industry_job)];
+    } else if (g.unsplit >= 0.5) S2.push({ sector: "Not split by sector", note: "industry runs before each run itemized its cost (Dec 6)", usd: g.unsplit, daily: 0, hand: g.unsplit, jobs: 0, industry_job: true });
+    S2.sort((x, y) => y.usd - x.usd); const max = Math.max(0.01, ...S2.map((s) => s.usd));
     return admSec("adm-costs", "Cost by sector", esc(w.label), `<div class="adm-tools">${admWinSeg(w)}</div>
-      <div class="adm-tiles">${admTile("Total", admUsd(g.total), `${g.jobs.length} job${g.jobs.length === 1 ? "" : "s"}`)}${admTile("Daily checks", admUsd(g.daily))}${admTile("Started by hand", admUsd(g.byHand), "updates, repairs, sector runs")}${admTile("Compare & analyses", admUsd(g.other))}</div>
+      <div class="adm-tiles">${admTile("Total", admUsd(g.grand), `every GitHub job${g.jobs.length ? ` · ${g.jobs.length} itemized` : ""}`)}${admTile("Daily checks", admUsd(g.daily))}${admTile("Started by hand", admUsd(g.byHand + g.unsplit), "updates, repairs, sector runs")}${admTile("Compare & analyses", admUsd(g.other))}</div>
       ${S2.length ? `<div class="adm-scroll"><table class="adm-tbl stackable"><thead><tr><th>Sector</th><th class="n">Total</th><th class="n">Daily checks</th><th class="n">By hand</th><th class="n">Jobs</th><th class="n">Full rewrites</th><th class="n">Sections</th><th class="n">Held</th><th style="min-width:120px">Share</th></tr></thead><tbody>
-        ${S2.map((s) => `<tr><td><b>${esc(s.sector)}</b></td><td class="n">${admUsd(s.usd)}</td><td class="n">${s.industry_job ? admUsd(s.daily) : "—"}</td><td class="n">${s.industry_job ? admUsd(s.hand) : "—"}</td><td class="n">${s.jobs}</td><td class="n">${s.full || "—"}</td><td class="n">${s.sections || "—"}</td><td class="n">${s.held || "—"}</td><td><span class="adm-tr"><i style="width:${(100 * s.usd / max).toFixed(1)}%;background:var(--accent)"></i></span></td></tr>`).join("")}</tbody></table></div>` : `<p class="small muted">No jobs recorded in ${esc(w.label)}.</p>`}`);
+        ${S2.map((s) => `<tr><td><b>${esc(s.sector)}</b>${s.note ? `<div class="small muted">${esc(s.note)}</div>` : ""}</td><td class="n">${admUsd(s.usd)}</td><td class="n">${s.industry_job ? admUsd(s.daily) : "—"}</td><td class="n">${s.industry_job ? admUsd(s.hand) : "—"}</td><td class="n">${s.jobs}</td><td class="n">${s.full || "—"}</td><td class="n">${s.sections || "—"}</td><td class="n">${s.held || "—"}</td><td><span class="adm-tr"><i style="width:${(100 * s.usd / max).toFixed(1)}%;background:var(--accent)"></i></span></td></tr>`).join("")}</tbody></table></div>` : `<p class="small muted">No jobs recorded in ${esc(w.label)}.</p>`}`);
   }
 
   function admInd(g, w) {
@@ -26846,11 +26901,17 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   }
 
   function admDays(g, w) {
-    const days = Object.entries(g.days).sort((x, y) => (x[0] < y[0] ? 1 : -1)), max = Math.max(0.01, ...days.map(([, d]) => d.usd));
+    const D = {}; for (const [d, x] of Object.entries(g.days)) D[d] = { usd: x.usd, kinds: { ...x.kinds } };
+    for (const [d, v] of Object.entries(admSpendDays())) if (d >= w.from && d <= w.to) {
+      const x = (D[d] ||= { usd: 0, kinds: {} }), ind = g.jobs.filter((e) => e.date === d && e.industry_job).reduce((s, e) => s + (+e.usd || 0), 0);
+      if (v - ind >= 0.01) { x.usd += v - ind; x.kinds["Not itemized"] = (x.kinds["Not itemized"] || 0) + v - ind; }
+    }
+    const days = Object.entries(D).sort((x, y) => (x[0] < y[0] ? 1 : -1)), max = Math.max(0.01, ...days.map(([, d]) => d.usd));
     const J = g.jobs.slice().sort((x, y) => (x.at < y.at ? 1 : -1)).slice(0, 300);
     return admSec("adm-days", "By day", esc(w.label), `<div class="adm-tools">${admWinSeg(w)}</div>
       ${days.length ? `<div class="adm-bars">${days.map(([d, x]) => `<div class="adm-br"><span>${esc(admDay(d))}</span><span class="adm-tr" title="${esc(Object.entries(x.kinds).map(([k, v]) => `${k}: ${admUsd(v)}`).join(", "))}">${Object.keys(ADM_KC).filter((k) => x.kinds[k]).map((k) => `<i style="width:${(100 * x.kinds[k] / max).toFixed(2)}%;background:${ADM_KC[k]}"></i>`).join("")}</span><span class="n">${admUsd(x.usd)}</span></div>`).join("")}</div>
-        <div class="adm-legend">${Object.keys(ADM_KC).filter((k) => g.kinds[k]).map((k) => `<span><i style="background:${ADM_KC[k]}"></i>${esc(k)}</span>`).join("")}</div>` : ""}
+        <div class="adm-legend">${Object.keys(ADM_KC).filter((k) => g.kinds[k] || days.some(([, x]) => x.kinds[k])).map((k) => `<span><i style="background:${ADM_KC[k]}"></i>${esc(k)}</span>`).join("")}</div>
+        ${days.some(([, x]) => x.kinds["Not itemized"]) ? `<div class="small muted">Not itemized: what the industry runs spent that day by their running total, before each run recorded its cost by step (Dec 6).</div>` : ""}` : ""}
       ${J.length ? `<div class="adm-scroll"><table class="adm-tbl stackable"><thead><tr><th>When</th><th>Job</th><th>Sector or what</th><th class="n">Cost</th><th class="n">Calls</th><th class="n">Changed</th><th>Note</th></tr></thead><tbody>
         ${J.map((e) => `<tr><td class="d">${esc(admWhen(e.at))}</td><td>${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(ADM_JOB[e.kind] || e.kind)}</a>` : esc(ADM_JOB[e.kind] || e.kind)}${e.trial ? ' <span class="chip">trial</span>' : ""}</td><td>${esc(e.industry_job ? e.sector : e.what || e.sector)}</td><td class="n">${admUsd(e.usd)}</td><td class="n">${e.requests || "—"}</td>
           <td class="n">${e.revised != null ? `${e.revised}${e.full_rewrites ? ` · ${e.full_rewrites} full` : ""}` : "—"}</td><td class="why">${esc(e.stopped || "")}</td></tr>`).join("")}</tbody></table></div>` : `<p class="small muted">No jobs recorded in ${esc(w.label)}.</p>`}`);
