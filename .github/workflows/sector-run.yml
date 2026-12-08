@@ -191,6 +191,10 @@ jobs:
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           if [ $code -ne 0 ] && [ $code -ne 75 ]; then exit $code; fi
+      - name: Record what this run cost (for the admin tab)
+        if: always()
+        run: |
+          if [ -f out/ledger.json ]; then bash runner/tools/push-status.sh out/ledger.json "ledger/$(date -u +%Y-%m-%d)/${{ steps.slug.outputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}.json" "Cost: ${{ matrix.sector }}" || true; fi
       - name: Save results
         if: always() && hashFiles('out/results-*.json.gz') != ''
         uses: actions/upload-artifact@v4

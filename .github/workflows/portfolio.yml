@@ -97,6 +97,10 @@ jobs:
             (cd ex && git add portfolios $( [ -d cache ] && echo cache ) && { git diff --cached --quiet || git commit -qm "Portfolio analysis $ID"; } && git push -q origin HEAD:exports) && { echo "Saved portfolios/$ID.json.gz"; break; }
             sleep $((attempt * 7))
           done
+      - name: Record what this job cost (for the admin tab)
+        if: always()
+        run: |
+          if [ -f out/ledger.json ]; then bash runner/tools/push-status.sh out/ledger.json "ledger/$(date -u +%Y-%m-%d)/job-${{ inputs.id }}-${{ github.run_id }}-${{ github.run_attempt }}.json" "Cost: ${{ inputs.id }}" || true; fi
       - name: Keep the result with the run too
         if: always() && hashFiles('out/portfolio.json.gz') != ''
         uses: actions/upload-artifact@v4

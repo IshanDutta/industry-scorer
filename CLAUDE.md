@@ -113,17 +113,26 @@ prices, and `Daily.prevState` uses it, so the next analysis update still compare
 analysis update's refresh drops `base` and keeps `today`). The industry page shows it in the **Today** section
 (`todaySection`, after the snapshot). Next: a gatekeeper reads `today.signals` and rewrites only what's worth it.
 
-## The admin panel and the daily-check trial
+## The Admin tab and the daily-check trial
 
-The admin panel is the "Industry Scorer admin" artifact (https://claude.ai/artifact/MU2LMdRA7Xh5RDWpybtcuu, formerly the
-runs page). Its source is `admin/index.html`, published with the Artifact tool (it isn't built by `web/build.py`). It reads the
-page database's collection `status`: one document per table in the status branch's `dash/` folder (written by `runner/queue.mjs`),
-copied in by the scheduled task `trig_01WqqKp8SiBj81r3ydjqwMG2` (its buttons fire it with REFRESH, TRIAL, DAILY_ON, DAILY_OFF,
-FINISH, CALLS or STOP), plus `control` (the task's state) and `balance` (the balance the owner typed in).
+The **Admin** tab (`renderAdmin`, `adm*` functions in `page.src.html`, tab 7) shows what the GitHub jobs cost and what the
+daily checks did. It reads the page database's collection `admin`: one document per table in the status branch's `dash/`
+folder (written by `runner/queue.mjs`), copied in by the scheduled task `trig_01WqqKp8SiBj81r3ydjqwMG2` (the tab's buttons
+fire it with REFRESH, TRIAL, DAILY_ON, DAILY_OFF, FINISH, CALLS or STOP; the tab asks for REFRESH by itself when its copy is
+over an hour old), plus `control` (the task's state) and `balance` (the balance the owner typed in; Anthropic has no balance
+API, so the tab shows that figure minus what the ledger recorded since). Its sections: Money; the trial, running now and
+What it checked (each industry's last check: the move, code's triggers, the quick model's read, the decision, what was
+rewritten or held); cost by sector, by industry, by kind of work, by day, and Compare and analyses (each with Today / 7 days /
+30 days / the trial / everything); what was rewritten and why; every sector, recent runs and other jobs. The main sections
+start open (`ADM_OPEN`). `runner/test/admin-browser.mjs <dash dir>` tests it at phone and desktop width. The old standalone
+admin artifact (MU2LMdRA7Xh5RDWpybtcuu, source `admin/index.html`) is no longer updated.
 - Costs: every daily-update run writes `out/ledger.json` (`run.mjs`: cost by step and by industry from the sampler's
   `byIndustry`, what was rewritten and why, what the cool-down held) and pushes it to `ledger/<date>/<sector>-<run>-<attempt>.json`
   in the status branch (`runner/tools/push-status.sh`); while running it pushes `live/<sector>.json` every 5 minutes.
-  `runner/lib/ledger.mjs` turns them into the tables `trial`, `cost_days`, `cost_industries`, `rewrites` and `live`.
+  `portfolio.yml` (Compare, company, fund and portfolio jobs) and `sector-run.yml` push a ledger too, so every GitHub job's
+  Claude cost is recorded. `run.mjs` also records `day.checks` (what each industry's daily check saw and decided).
+  `runner/lib/ledger.mjs` turns them into the tables `trial`, `cost_days`, `cost_industries`, `rewrites`, `live`,
+  `ledger` (every job of the last 60 days) and `checks` (each industry's latest check and its outcome).
   Step labels carry the industry ("Daily update: Railroads"); in a daily update the section, rule-book and lead calls are
   labelled `Analyst (...)`, `Rule book (...)` and `Lead strategist (...)` (labels never reach the prompts).
 - The trial (queue action `trial`): `control.daily_trial = {start, until}`; `daily-update.yml` runs after every finished
