@@ -181,6 +181,16 @@ async function main() {
   if (!res) { console.error("No result came back."); process.exit(1); }
   res.job = { id: req.id, cost_usd: Math.round(sampler.usage.usd * 100) / 100, requests: sampler.usage.requests, mcp_calls: mcp.calls, minutes: Math.round((Date.now() - t0) / 60000), run: env.GITHUB_RUN_ID || null, industries };
   writeFileSync(join(outDir, "portfolio.json.gz"), gzipSync(Buffer.from(JSON.stringify(res)), { level: 9 }));
+  // The ledger entry for the admin tab: what this job was and what it cost (the workflow copies it to the status branch).
+  try {
+    const r4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+    const what = req.kind === "compare" ? (req.symbols || req.syms || req.tickers || []).join(", ") || req.symbol || req.id : req.kind === "portfolio" ? req.name || req.id : req.symbol || req.id;
+    writeFileSync(join(outDir, "ledger.json"), JSON.stringify({ v: 1, sector: null, group: "Compare and analyses", kind: req.kind, what: String(what || "").slice(0, 200), id: req.id,
+      date: new Date().toISOString().slice(0, 10), at: new Date().toISOString(), run_id: env.GITHUB_RUN_ID || null, attempt: env.GITHUB_RUN_ATTEMPT || null,
+      url: env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null,
+      usd: r4(sampler.usage.usd), requests: sampler.usage.requests, minutes: res.job.minutes, finished: true,
+      by_step: Object.fromEntries(Object.entries(sampler.byStep || {}).map(([k, v]) => [k, { usd: r4(v.usd), requests: v.requests }])), by_industry: {} }));
+  } catch (e) { log(`couldn't write the ledger entry (${e.message})`); }
   if (one) { summary(`### ${label} ${req.symbol}: ${req.kind === "compare" ? `verdict written (${res.rec?.v?.overall?.pick || "?"} overall)` : "analysis written"}${res.warn ? ` (with a gap: ${res.warn})` : ""}\n\n- Claude $${res.job.cost_usd} (${res.job.requests} requests) · ${res.job.minutes} min`);
     log(`Done: ${req.symbol}, Claude $${res.job.cost_usd}, ${res.job.minutes} min`); await browser.close(); await mcp.close(); process.exit(0); }
   const g = res.grades || {};

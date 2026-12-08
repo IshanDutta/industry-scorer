@@ -225,7 +225,7 @@ async function main() {
       usd: cost.session_usd, requests: sampler.usage.requests - sampler.requestsAtStart, mode: cost.mode, finished: !outOfTime && !sampler.fatal, stopped: sampler.fatal ? sampler.fatal.message : outOfTime ? "out of time" : null,
       by_step: cost.by_step, by_industry: cost.by_industry,
       ...(daily && kind === "daily" ? { day: { date: dd.date || null, revised: dd.revised || [], quiet: dd.quiet || [], failed: dd.failed || [], sections: dd.sections || [], sections_failed: dd.sections_failed || [],
-        cooled: dd.cooled || [], held: dd.held || [], held_updates: dd.held_updates || [], updated: dd.analyses_updated || 0, big_day: dd.big_day || "", weekend: !!dd.weekend, day_money: dd.day_money ?? null,
+        cooled: dd.cooled || [], checks: dd.checks || {}, held: dd.held || [], held_updates: dd.held_updates || [], updated: dd.analyses_updated || 0, big_day: dd.big_day || "", weekend: !!dd.weekend, day_money: dd.day_money ?? null,
         // Why each revised industry changed: its own note from today (whole rewrite or update, the sections and their reasons).
         notes: Object.fromEntries((dd.revised || []).map((n) => { let r = results?.records?.["run:" + slug(n)]; try { if (typeof r === "string") r = JSON.parse(r); } catch { r = null; }
           const x = r?.agent?.result?.daily; return [n, x && x.date === dd.date ? { via: x.via || null, material: x.material ?? null, headline: String(x.headline || "").slice(0, 700),

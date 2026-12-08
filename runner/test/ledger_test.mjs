@@ -40,6 +40,18 @@ assert.match(t.rewrites.find((r) => r.kind === "held").note, /2026-12-12/);
 const d7 = t.cost_days.find((d) => d.date === "2026-12-07" && d.kind === "daily"); assert.strictEqual(d7.full_rewrites, 1); assert.strictEqual(d7.cooled, 1); assert.strictEqual(d7.revised, 2);
 assert.ok(t.cost_days.some((d) => d.kind === "asked"), "hand-started runs are their own rows");
 
+// The compact job list and each industry's latest check.
+{ const cmp = { v: 1, sector: null, group: "Compare and analyses", kind: "compare", what: "KO, PEP", date: "2026-12-08", at: "2026-12-08T15:00:00Z", usd: 2.1, by_step: { "Compare desks": { usd: 2.1 } }, by_industry: {} };
+  const withChecks = { ...day1, day: { ...day1.day, checks: { Railroads: { move: 0.09, z: 2.8, signals: ["the industry moved +9.0%"], material: true, why: "merger blocked", strength: 2, plan: "lead" }, "Waste Management": { move: 0.001, z: 0.1, signals: [], material: false, why: "nothing new", strength: 0, plan: null } } } };
+  const dir2 = mkdtempSync(join(tmpdir(), "ledger2-")); mkdirSync(join(dir2, "ledger", "2026-12-08"), { recursive: true });
+  writeFileSync(join(dir2, "ledger", "2026-12-08", "job-cmp-1-1.json"), JSON.stringify(cmp));
+  const got = readLedger(dir2); assert.strictEqual(got[0].sector, "Compare and analyses", "a job without a sector goes under its group");
+  const t2 = tables({ entries: [withChecks, day2, cmp], trial: null, today: "2026-12-08", now: "2026-12-08T23:30:00Z" });
+  assert.strictEqual(t2.ledger.length, 3); const lc = t2.ledger.find((x) => x.kind === "compare"); assert.strictEqual(lc.industry_job, false); assert.strictEqual(lc.what, "KO, PEP");
+  const lr = t2.ledger.find((x) => x.date === "2026-12-07"); assert.strictEqual(lr.industries.Railroads.usd, 2.5); assert.strictEqual(lr.shared_usd, 0.1); assert.strictEqual(lr.full_rewrites, 1);
+  const cr = t2.checks.find((c) => c.industry === "Railroads"); assert.strictEqual(cr.outcome, "full rewrite"); assert.strictEqual(cr.why, "merger blocked"); assert.strictEqual(cr.cost, 2.5);
+  assert.strictEqual(t2.checks.find((c) => c.industry === "Waste Management").outcome, "no change"); }
+
 // No trial: the last 7 days.
 const n = tables({ entries: [day1, day2, old], today: "2026-12-08", now: "2026-12-08T23:30:00Z" }).trial[0];
 assert.strictEqual(n.state, "none"); assert.strictEqual(n.total_usd, 8);

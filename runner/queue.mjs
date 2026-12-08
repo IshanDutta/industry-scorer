@@ -413,7 +413,7 @@ W("account", [{ updated_at: now, credit: cred.ok === true ? "OK" : cred.ok === f
   const runningIds = REPO ? new Set(dailyRuns.filter((r) => r.status !== "completed").map((r) => String(r.databaseId))) : null;
   const L = ledgerTables({ entries: readLedger(statusDir), trial: control.daily_trial || null, live: readLive(statusDir), runningIds, today: now.slice(0, 10), now, sectorOf });
   W("trial", L.trial.map((t) => ({ ...t, daily_paused: !!control.daily_paused })));
-  W("cost_days", L.cost_days); W("cost_industries", L.cost_industries); W("rewrites", L.rewrites); W("live", L.live);
+  W("cost_days", L.cost_days); W("cost_industries", L.cost_industries); W("rewrites", L.rewrites); W("live", L.live); W("ledger", L.ledger); W("checks", L.checks);
 }
 console.log(`Status: ${status.totals.done} of ${status.totals.industries} industries done, ${status.totals.working} working, ${status.totals.waiting} waiting · tracked spend $${tot} · credit: ${cred.message}`);
 for (const l of log) console.log(l);

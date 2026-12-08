@@ -16,7 +16,7 @@ export function readLedger(statusDir) {
   if (!existsSync(root)) return out;
   for (const day of readdirSync(root)) {
     const dir = join(root, day); if (!statSync(dir).isDirectory()) continue;
-    for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) { const e = readJson(join(dir, f)); if (e?.sector) out.push({ ...e, file: `${day}/${f}` }); }
+    for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) { const e = readJson(join(dir, f)); if (e?.usd !== undefined && (e.sector || e.group)) out.push({ ...e, sector: e.sector || e.group, file: `${day}/${f}` }); }
   }
   return out.sort((a, b) => (a.at < b.at ? 1 : -1));
 }
@@ -52,7 +52,8 @@ export const isDailyCheck = (e) => e.kind === "daily" || e.kind === "fetch";
  * live: live progress files; runningIds: ids of GitHub runs still running (a live file whose run ended is dropped);
  * today: "YYYY-MM-DD"; now: ISO time; sectorOf: industry -> sector (for industries in shared work).
  */
-export function tables({ entries = [], trial = null, live = [], runningIds = null, today, now, sectorOf = {} }) {
+export function tables({ entries: raw = [], trial = null, live = [], runningIds = null, today, now, sectorOf = {} }) {
+  const entries = raw.map((e) => ({ ...e, sector: e.sector || e.group || "Other" })).sort((a, b) => (a.at < b.at ? 1 : -1));
   const win = trial?.start ? { from: trial.start, to: trial.ended_at ? String(trial.ended_at).slice(0, 10) : trial.until } : { from: addDays(today, -6), to: today };
   const inWin = (e) => e.date >= win.from && e.date <= win.to;
   // Each day and sector: what the runs cost, by kind, and what they did.
@@ -129,5 +130,28 @@ export function tables({ entries = [], trial = null, live = [], runningIds = nul
   // What is running now: live files from runs still going, at most 20 minutes old.
   const liveRows = live.filter((x) => (!runningIds || !x.run_id || runningIds.has(String(x.run_id))) && Date.parse(now) - Date.parse(x.at) < 20 * 60000)
     .map((x) => ({ sector: x.sector, phase: x.phase, label: x.label, working: (x.working || []).join(", "), calls: x.calls, usd: r2(x.usd), at: x.at, started: x.started, run_id: x.run_id }));
-  return { trial: [trialRow], cost_days, cost_industries, rewrites: rewrites.slice(0, 600), live: liveRows };
+  // Every job of the last 60 days, compact, so the page can total any window (today, 7 days, 30 days, the trial).
+  const cut = addDays(today, -60);
+  const ledger = entries.filter((e) => e.date >= cut).map((e) => ({ date: e.date, at: e.at, sector: e.sector, kind: e.kind, what: e.what || null, usd: r4(e.usd), requests: e.requests || 0, url: e.url || null,
+    trial: !!e.trial, stopped: e.stopped || null, industry_job: !e.group,
+    steps: Object.fromEntries(Object.entries(e.by_step || {}).map(([k, v]) => [k, r4(v?.usd ?? v)])),
+    industries: Object.fromEntries(Object.entries(e.by_industry || {}).filter(([k]) => k !== "(shared)").map(([k, v]) => [k, { usd: r4(v.usd), steps: v.steps || {} }])),
+    shared_usd: r4(e.by_industry?.["(shared)"]?.usd || 0),
+    revised: e.day?.revised?.length ?? null, full_rewrites: e.day ? (e.day.sections || []).filter((x) => isFull(splitSec(x)[1])).length : null,
+    sections: e.day ? (e.day.sections || []).filter((x) => !isFull(splitSec(x)[1])).length : null, cooled: e.day?.cooled?.length ?? null }));
+  // Each industry's latest daily check: what it looked at, what the quick model made of it, what was decided and what happened.
+  const checks = [], seen = new Set();
+  for (const e of entries.filter((x) => x.kind === "daily" && x.day?.checks)) {   // newest first
+    const day = e.day, revised = new Set(day.revised || []), failed = new Set((day.failed || []).map((f) => String(f).split(":")[0]));
+    for (const [n, c] of Object.entries(day.checks)) {
+      if (seen.has(n)) continue; seen.add(n);
+      const secs = (day.sections || []).map(splitSec).filter(([m]) => m === n).map(([, l]) => l), cooled = (day.cooled || []).filter((x) => x.industry === n);
+      checks.push({ industry: n, sector: e.sector, date: e.date, url: e.url || null, ...c,
+        outcome: failed.has(n) ? "failed" : secs.some(isFull) ? "full rewrite" : revised.has(n) ? (secs.length ? "sections and update" : "updated") : "no change",
+        done: secs, held: cooled.map((x) => ({ section: x.section, why: x.why, until: x.until })), note: day.notes?.[n]?.headline || null,
+        cost: r4(e.by_industry?.[n]?.usd || 0) });
+    }
+  }
+  checks.sort((a, b) => a.sector.localeCompare(b.sector) || a.industry.localeCompare(b.industry));
+  return { trial: [trialRow], cost_days, cost_industries, rewrites: rewrites.slice(0, 600), live: liveRows, ledger, checks };
 }
