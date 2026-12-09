@@ -236,7 +236,11 @@ export class Sampler {
   committed() {
     const spent = this.usage.usd - this.usdAtStart, n = Math.max(1, this.usage.requests - this.requestsAtStart);
     const avg = this.usage.requests > this.requestsAtStart ? spent / n : 0.2;
-    return spent + avg * (this.waiters.size + this.inflight + 1); // requests being waited on now, plus the one about to start
+    // Requests being waited on now, plus the one about to start. A long queue used to reserve so much that a run stopped
+    // at "$0.00 of its $5 limit" before anything was spent (a repair queues dozens of rule-book calls at once), so the
+    // reservation is capped at a tenth of the limit: the run stops near its limit, never at the start.
+    const reserve = avg * (this.waiters.size + this.inflight + 1);
+    return spent + (this.budgetUsd ? Math.min(reserve, 0.1 * this.budgetUsd + avg) : reserve);
   }
   async send(params, step = null) {
     const key = hash(params);
