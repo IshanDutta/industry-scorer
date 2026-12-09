@@ -59,6 +59,40 @@
     return (text) => { const t = String(text || ""); return !!((reAcr && reAcr.test(t)) || (reTxt && reTxt.test(t))); };
   }
 
+  // ------------------------------------------------------------------ finding a body's book under an older name
+  /**
+   * A body's short name: its capital-letter abbreviations before " — " (or before "(" when there's no dash),
+   * e.g. "FDA — U.S. Food and Drug Administration" → ["FDA"], "EC / EMA — ..." → ["EC", "EMA"].
+   */
+  function shortNames(name) {
+    const n = String(name || "");
+    const head = /\s[—–-]\s/.test(n) ? n.split(/\s+[—–-]\s+/)[0] : n.split("(")[0];
+    return [...new Set((head.match(/\b[A-Z][A-Z&]{1,7}\b/g) || []).filter((a) => !STOP.has(a)))];
+  }
+  /**
+   * Daily rewrites reword regulator names ("FDA — US Food..." becomes "FDA — U.S. Food..."), so a book saved under the
+   * old wording no longer matches by key. Pair each body that has no book under its own key with a saved book whose short
+   * names contain, or are contained in, the body's own; each book goes to one body at most, and a tie pairs nothing.
+   * bodies: [{ name }]; books: [{ key, body }]. Returns { bodyKey: bookKey } for the bodies it pairs.
+   */
+  function matchBooks(bodies, books) {
+    const out = {}, list = (books || []).filter((b) => b && b.key);
+    const keys = (bodies || []).map((b) => bodyKey(b?.name));
+    const taken = new Set(keys.filter((k) => list.some((b) => b.key === k)));
+    (bodies || []).forEach((b, i) => {
+      const k = keys[i]; if (taken.has(k) && list.some((x) => x.key === k)) return;
+      const mine = shortNames(b?.name); if (!mine.length) return;
+      const fits = list.filter((x) => !taken.has(x.key)).map((x) => {
+        const theirs = shortNames(x.body); if (!theirs.length) return null;
+        const shared = mine.filter((a) => theirs.includes(a)).length;
+        return shared && (shared === mine.length || shared === theirs.length) ? { key: x.key, shared } : null;
+      }).filter(Boolean).sort((a, c) => c.shared - a.shared);
+      if (!fits.length || (fits[1] && fits[1].shared === fits[0].shared)) return;
+      out[k] = fits[0].key; taken.add(fits[0].key);
+    });
+    return out;
+  }
+
   // ------------------------------------------------------------------ pre-search (code, deterministic)
   /**
    * The past year's coverage of one body, for the industry's largest companies:
@@ -459,7 +493,7 @@ Reply with ONLY JSON: {"results": [{"id": "C1", "label": "verified", "quote": ".
       today: body.current || "", last_12_months: [], next_12_months: { analysis: "", events: [] }, examples: [], bottom_line: "Rebuild this rule book to get the specific, cited instruments." }], sources: [] };
   }
 
-  const RegBook = { CATEGORIES, STATUSES, SEVERITY, SECTIONS, MAX_SOURCES, bodyKey, prefixFor, bodyMatcher, preSearch, buildTools, bookPrompt, listPrompt, rulePrompt, repairJson, verdictPrompt, cleanBook, cleanVerdict,
+  const RegBook = { CATEGORIES, STATUSES, SEVERITY, SECTIONS, MAX_SOURCES, bodyKey, prefixFor, bodyMatcher, shortNames, matchBooks, preSearch, buildTools, bookPrompt, listPrompt, rulePrompt, repairJson, verdictPrompt, cleanBook, cleanVerdict,
     sentences, claimsFor, bookSpec, verdictSpec, factcheckPrompt, applyFactcheck, holdBack, genericFallback };
   if (typeof module !== "undefined" && module.exports) module.exports = RegBook;
   else root.RegBook = RegBook;
