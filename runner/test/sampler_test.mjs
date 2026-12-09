@@ -56,6 +56,10 @@ console.log("sampler tests passed");
   const c = await s3.ask("d4", { verb: "json", input: "z", modelTier: "default" });
   assert.strictEqual(c.error?.code, "rate_limited"); assert.ok(c.error.budget && /Spending cap/.test(c.error.message));
   assert.ok(s3.usage.usd <= 1.0001, `spent $${s3.usage.usd} of a $1 cap`);
+  // A long queue before anything is spent doesn't trip the limit (a repair queues dozens of rule-book calls at once).
+  const s4 = new Sampler({ apiKey: "k", budgetUsd: 5, mode: "direct", log: () => {} });
+  for (let i = 0; i < 60; i++) s4.waiters.set("q" + i, [{}]);
+  assert.ok(s4.committed() < 5, `60 queued requests reserve $${s4.committed().toFixed(2)} of a $5 limit`);
   console.log("tier and cap tests passed");
 }
 // a continued run keeps the settings it started with (old checkpoints: Opus everywhere, high effort for complex)
