@@ -120,7 +120,10 @@ daily checks did. It reads the page database's collection `admin`: one document 
 folder (written by `runner/queue.mjs`), copied in by the scheduled task `trig_01WqqKp8SiBj81r3ydjqwMG2` (the tab's buttons
 fire it with REFRESH, TRIAL, DAILY_ON, DAILY_OFF, FINISH, CALLS or STOP; the tab asks for REFRESH by itself when its copy is
 over an hour old), plus `control` (the task's state) and `balance` (the balance the owner typed in; Anthropic has no balance
-API, so the tab shows that figure minus what the ledger recorded since). Its sections: Money; the trial, running now and
+API, so the tab counts down from that figure: with the `ANTHROPIC_ADMIN_KEY` secret, by Anthropic's cost report of the whole
+account (`org_cost_days`, written by `queue.mjs`); otherwise by what the GitHub jobs spent). Totals that predate the itemized
+ledger (Dec 6) come from `spend` (the runs' running total) and each sector's `spend_usd`, shown as "Not itemized" / "Not split by
+sector". With no tables yet the tab says the copy is under way (or didn't finish) instead of showing empty sections. Its sections: Money; the trial, running now and
 What it checked (each industry's last check: the move, code's triggers, the quick model's read, the decision, what was
 rewritten or held); cost by sector, by industry, by kind of work, by day, and Compare and analyses (each with Today / 7 days /
 30 days / the trial / everything); what was rewritten and why; every sector, recent runs and other jobs. The main sections

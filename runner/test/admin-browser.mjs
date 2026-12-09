@@ -27,7 +27,7 @@ const init = `(() => {
 const b = await chromium.launch({ executablePath: process.env.CHROME || undefined }); let bad = 0;
 for (const [name, w] of [["phone", 390], ["desk", 1366]]) {
   const p = await b.newPage({ viewport: { width: w, height: 900 } }), errs = [];
-  p.on("pageerror", (e) => errs.push(String(e))); p.on("console", (m) => { if (m.type() === "error" && !/ERR_|Failed to load resource|CORS policy/.test(m.text())) errs.push(m.text()); });
+  p.on("pageerror", (e) => errs.push(String(e) + " @ " + String(e.stack || "").split("\n").slice(1, 3).join(" | "))); p.on("console", (m) => { if (m.type() === "error" && !/ERR_|Failed to load resource|CORS policy/.test(m.text())) errs.push(m.text()); });
   await p.addInitScript(init); await p.goto("file://" + PAGE); await p.waitForTimeout(1200);
   await p.click('button[data-tab="admin"]'); await p.waitForTimeout(800);
   const openAtStart = await p.evaluate(() => [...document.querySelectorAll("#adm section.panel[id]:not(.is-folded)")].map((s) => s.id));
