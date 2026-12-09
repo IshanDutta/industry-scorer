@@ -27,6 +27,7 @@
 //   JOB_FMP_GAP_MS              pause between FMP calls in ms (default 230); raise it if several sectors share a small FMP plan
 //   JOB_INDUSTRIES, JOB_POOL, JOB_BODIES   how much runs at once (defaults 10, 8, 12)
 //   JOB_MONTH_BUDGET            daily update: this sector's monthly Claude budget in $; each day spends its share of what's left
+//   JOB_DAY_MONEY               daily update with a limit set by hand (the budget input): plan the day within it, most valuable work first
 //   JOB_DAILY_ONLY              daily update: only these industries (separated by ";"), e.g. the ones a run left unfinished
 //   JOB_ASKED=1                 with JOB_DAILY_ONLY: someone pressed Update on them, so each gets the full update and fresh calls
 //   JOB_BACKFILL=1              daily update: the history pass only (Times like this for industries that lack it; no triage, no sections)
@@ -114,7 +115,7 @@ async function main() {
   await page.exposeFunction("__job_spent", () => Math.round((sampler.usage.usd - sampler.usdAtStart) * 10000) / 10000);
   await page.exposeFunction("__job_mcp_list", async (server) => { try { return { value: await mcp.listTools(server) }; } catch (e) { return { error: e }; } });
   await page.exposeFunction("__job_mcp_call", async (server, tool, input) => { try { return { value: await mcp.callTool(server, tool, input) }; } catch (e) { return { error: e }; } });
-  const job = { industries: Number(env.JOB_INDUSTRIES || 10), pool: Number(env.JOB_POOL || 8), bodies: Number(env.JOB_BODIES || 12), fmpGapMs: Number(env.JOB_FMP_GAP_MS || 230), ...(Number(env.JOB_MIN_COMPANIES) > 0 ? { minCompanies: Number(env.JOB_MIN_COMPANIES) } : {}), ...(Number(env.JOB_MONTH_BUDGET) > 0 ? { monthBudget: Number(env.JOB_MONTH_BUDGET) } : {}), ...(env.JOB_SHOCK ? { shock: String(env.JOB_SHOCK).slice(0, 300) } : {}) };
+  const job = { industries: Number(env.JOB_INDUSTRIES || 10), pool: Number(env.JOB_POOL || 8), bodies: Number(env.JOB_BODIES || 12), fmpGapMs: Number(env.JOB_FMP_GAP_MS || 230), ...(Number(env.JOB_MIN_COMPANIES) > 0 ? { minCompanies: Number(env.JOB_MIN_COMPANIES) } : {}), ...(Number(env.JOB_MONTH_BUDGET) > 0 ? { monthBudget: Number(env.JOB_MONTH_BUDGET) } : {}), ...(Number(env.JOB_DAY_MONEY) > 0 ? { dayMoney: Number(env.JOB_DAY_MONEY) } : {}), ...(env.JOB_SHOCK ? { shock: String(env.JOB_SHOCK).slice(0, 300) } : {}) };
   await page.addInitScript(`window.__JOB_CFG__ = ${JSON.stringify({ job })};\n` + readFileSync(join(here, "lib/shim.js"), "utf8"));
   // The page is served from a file so its saved runs (IndexedDB) persist for the whole session.
   const html = readFileSync(resolve(here, "../web/industry-scorer.html"), "utf8");

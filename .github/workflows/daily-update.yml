@@ -208,6 +208,9 @@ jobs:
           # The lead model's daily update thinks at medium effort (about half the output of its default).
           CLAUDE_EFFORT_LEAD: ${{ vars.CLAUDE_EFFORT_DAILY_LEAD || 'medium' }}
           CLAUDE_BUDGET_USD: ${{ inputs.budget || needs.plan.outputs.trial && matrix.safety || vars.DAILY_BUDGET_USD || matrix.safety }}
+          # A daily update with a limit set by hand plans within it (the most valuable updates and rewrites first) instead of
+          # running everything until the stop cuts it off.
+          JOB_DAY_MONEY: ${{ !(inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh || inputs.industries) && inputs.budget || '' }}
           SLUG: ${{ steps.slug.outputs.slug }}
         run: |
           set +e
