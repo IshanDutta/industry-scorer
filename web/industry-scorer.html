@@ -18557,6 +18557,10 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       if (JOB?.monthBudget > 0) {
         const share = Daily.dayBudget(JOB.monthBudget, ds.usd, today()), cap = Daily.borrowCap(JOB.monthBudget, ds.usd, today());
         dayMoney = Math.max(0, (big.big ? Math.max(share, cap) : share) - spentAtStart);
+      } else if (JOB?.dayMoney > 0) {
+        // A spending limit set by hand for this run: 80% of it buys the updates and the rewrites worth the most, in that
+        // order; the rest covers the triage, the fact-checks and Times like this, so the run ends by itself, not at the stop.
+        dayMoney = Math.max(0, 0.8 * JOB.dayMoney - spentAtStart);
       }
       const al = Daily.allot(Object.entries(day).map(([n, v]) => ({ name: n, strength: v.strength, score: v.score, leanDue: v.leanDue, looked: v.looked })), dayMoney, { weekend: weekend && !big.big });
       for (const [n, v] of Object.entries(day)) v.plan = refresh ? "complex" : al.plans[n] || null; // after a repair every repaired industry gets the balanced model's update
@@ -18568,7 +18572,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
         material: v.tri?.material ?? null, why: String(v.tri?.why || "").slice(0, 700), second_opinion: !!v.tri?.second_opinion,
         strength: v.strength, plan: v.plan || null, looked: !!v.looked, sections: (v.cands || []).map((c) => ({ label: c.label, by: c.by || null, why: String(c.why || "").slice(0, 400) })) }]));
       dr.heldUpdates = al.held; dr.dayMoney = dayMoney === Infinity ? null : Math.round(dayMoney * 100) / 100; dr.quietDay = Object.values(day).filter((v) => !v.plan).length;
-      if (dayMoney !== Infinity) { budget = weekend && !big.big ? 0 : Math.max(0, Math.min(al.left, big.big ? al.left : 0.2 * dayMoney)); stretch = 0; }
+      if (dayMoney !== Infinity) { budget = JOB?.dayMoney > 0 && !(JOB?.monthBudget > 0) ? al.left : weekend && !big.big ? 0 : Math.max(0, Math.min(al.left, big.big ? al.left : 0.2 * dayMoney)); stretch = 0; }
       const pl = budget === Infinity ? { run: all, held: [], borrowed: 0 } : Daily.plan(all, budget, { stretch });
       dr.borrowed = pl.borrowed || 0;
       const chosen = {}; for (const c of pl.run) (chosen[c.industry] ||= []).push(c);
