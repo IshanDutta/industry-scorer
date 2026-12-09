@@ -67,7 +67,14 @@
   function shortNames(name) {
     const n = String(name || "");
     const head = /\s[—–-]\s/.test(n) ? n.split(/\s+[—–-]\s+/)[0] : n.split("(")[0];
-    return [...new Set((head.match(/\b[A-Z][A-Z&]{1,7}\b/g) || []).filter((a) => !STOP.has(a)))];
+    // The Federal Reserve goes by several names ("Fed", "FRB", "FOMC", "Federal Reserve Board"): one short name for all.
+    const fed = /\b(?:FOMC|FRB|Fed)\b|Federal Reserve/.test(head) || (!/\s[—–-]\s/.test(n) && /Federal Reserve/.test(n)) ? ["FED"] : [];
+    return [...new Set([...fed, ...(head.match(/\b[A-Z][A-Z&]{1,7}\b/g) || []).filter((a) => !STOP.has(a)).map((a) => (/^(?:FOMC|FRB)$/.test(a) ? "FED" : a))])];
+  }
+  /** A body's name without its abbreviation, brackets and filler words: "Mali Ministry of Mines (Mining Code)" → "mali ministry mines". */
+  function coreName(name) {
+    const n = String(name || ""), t = /\s[—–-]\s/.test(n) ? n.split(/\s+[—–-]\s+/).slice(1).join(" ") : n;
+    return t.replace(/\([^)]*\)/g, " ").replace(/\b(?:U\.?S\.?|US|United States|the|of|and|for)\b/gi, " ").replace(/[^A-Za-z0-9 ]+/g, " ").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
   }
   /**
    * Daily rewrites reword regulator names ("FDA — US Food..." becomes "FDA — U.S. Food..."), so a book saved under the
@@ -89,6 +96,14 @@
       }).filter(Boolean).sort((a, c) => c.shared - a.shared);
       if (!fits.length || (fits[1] && fits[1].shared === fits[0].shared)) return;
       out[k] = fits[0].key; taken.add(fits[0].key);
+    });
+    // Bodies still without a book: the same name once its abbreviation and brackets are set aside ("Mali Ministry of
+    // Mines (Mining Code)" and "Mali Ministry of Mines (Government of Mali)"); one fit only, at least two words.
+    (bodies || []).forEach((b, i) => {
+      const k = keys[i]; if (out[k] || list.some((x) => x.key === k)) return;
+      const mine = coreName(b?.name); if (mine.split(" ").length < 2) return;
+      const fits = list.filter((x) => !taken.has(x.key) && coreName(x.body) === mine);
+      if (fits.length === 1) { out[k] = fits[0].key; taken.add(fits[0].key); }
     });
     return out;
   }

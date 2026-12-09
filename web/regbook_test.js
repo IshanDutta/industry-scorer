@@ -127,6 +127,15 @@ const today = "2026-10-18";
   assert.deepStrictEqual(RB.matchBooks([{ name: "FTC — Federal Trade Commission" }, { name: "FTC/DOJ — merger review" }], [{ key: "ftc-old", body: "FTC — Federal Trade Commission (old)" }]),
     { "ftc-federal-trade-commission": "ftc-old" }, "a book goes to one body at most");
   assert.deepStrictEqual(RB.matchBooks([{ name: "SEC — Securities and Exchange Commission" }], [{ key: "a", body: "SEC — one" }, { key: "b", body: "SEC — two" }]), {}, "a tie pairs nothing");
-  assert.deepStrictEqual(RB.matchBooks([{ name: "Federal Reserve Board" }], [{ key: "frb", body: "FRB — Federal Reserve Board" }]), {}, "no short name, no pairing");
+  assert.deepStrictEqual(RB.matchBooks([{ name: "Treasury" }], [{ key: "ust", body: "UST — Treasury" }]), {}, "no short name and a one-word name: no pairing");
+  // The Fed's many names are one body; a book under any of them serves the others.
+  assert.deepStrictEqual(RB.matchBooks([{ name: "FOMC — Federal Open Market Committee / Federal Reserve" }], [{ key: "frb-old", body: "FRB — Federal Reserve Board (FOMC)" }]),
+    { "fomc-federal-open-market-committee-federal-reserve": "frb-old" }, "FOMC finds the FRB book");
+  assert.deepStrictEqual(RB.matchBooks([{ name: "Federal Reserve Board" }], [{ key: "frb", body: "FRB — Federal Reserve Board" }]), { "federal-reserve-board": "frb" }, "the Fed without an abbreviation");
+  // Same name once the abbreviation and brackets are set aside.
+  assert.deepStrictEqual(RB.matchBooks([{ name: "Mali Ministry of Mines (Mining Code)" }], [{ key: "mali-old", body: "Mali Ministry of Mines (Government of Mali)" }]),
+    { "mali-ministry-of-mines-mining-code": "mali-old" }, "core names pair");
+  assert.deepStrictEqual(RB.matchBooks([{ name: "Ministry of Mines (Peru)" }], [{ key: "a", body: "Ministry of Mines (Chile)" }, { key: "b", body: "Ministry of Mines (Peru)" }]),
+    {}, "two books with the same core name: a tie pairs nothing");
   console.log("regbook tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });
