@@ -57,7 +57,11 @@ export function cleanRequest(r) {
   const goal = Object.fromEntries(Object.entries({ type: pick("type", (x) => ["income", "conservative", "growth", "aggressive"].includes(x)), horizon: pick("horizon", (x) => ["1M", "3M", "6M", "12M", "long"].includes(x)),
     maxVol: pick("maxVol", (x) => x === "" || (Number(x) > 0 && Number(x) < 60)), minN: pick("minN", (x) => Number(x) >= 7 && Number(x) <= 15), maxN: pick("maxN", (x) => Number(x) >= 7 && Number(x) <= 15),
     maxCost: pick("maxCost", (x) => Number(x) > 0 && Number(x) <= 2), intl: pick("intl", (x) => typeof x === "boolean"), bonds: pick("bonds", (x) => typeof x === "boolean"),
-    exclude: pick("exclude", (x) => typeof x === "string" && x.length < 300), amount: pick("amount", (x) => Number(x) > 0) }).filter(([, v]) => v !== undefined));
+    exclude: pick("exclude", (x) => typeof x === "string" && x.length < 300), amount: pick("amount", (x) => Number(x) > 0),
+    // The questionnaire's answers (EtfRec.UG): without them every GitHub run used the default goals.
+    primaryObjective: pick("primaryObjective", (x) => ["preservation", "income", "balanced", "growth"].includes(x)), timeHorizon: pick("timeHorizon", (x) => ["1M", "3M", "6M", "1Y", "3Y", "5Y", "5Y+"].includes(x)),
+    aggressiveness: pick("aggressiveness", (x) => Number(x) >= 0 && Number(x) <= 100), incomeNeeds: pick("incomeNeeds", (x) => ["none", "some", "priority", "maximum"].includes(x)),
+    recommendationFocus: pick("recommendationFocus", (x) => ["hiddenGems", "reduceRisk", "boostIncome", "fillGaps"].includes(x)) }).filter(([, v]) => v !== undefined));
   if (r.kind === "compare") { const symbols = [...new Set((Array.isArray(r.symbols) ? r.symbols : []).map((x) => String(x || "").toUpperCase()))].filter((x) => /^[A-Z0-9.\-]{1,12}$/.test(x)).slice(0, 4);
     if (symbols.length < 2) throw new Error("a comparison needs two to four valid tickers");
     return { id, kind: "compare", symbols, symbol: symbols.join(","), name: symbols.join(" vs "), holdings: [], goal: {} }; }
@@ -156,6 +160,13 @@ async function main() {
   let digestIn = 0;
   if (existsSync(cacheFile)) try { const dc = readMaybeGz(cacheFile); digestIn = await page.evaluate((x) => window.__industryScorer.cachePut("indDigest", x), dc); log(`${digestIn} industry digests from earlier jobs`); } catch (e) { log(`industry digest cache unreadable (${e.message}); building them`); }
   if (industries < 8) { console.error("Too few industry runs in the exports branch to build a target distribution."); process.exit(1); }
+  // A portfolio analysis also searches the screener's ETFs (the daily "Screener data" build, saved in the exports branch).
+  if (req.kind === "portfolio") {
+    const sf = join(resolve(args.exports || "exports"), "screener", "universe.json.gz");
+    if (existsSync(sf)) try { const u = readMaybeGz(sf), rows = (u?.rows || []).filter((o) => o?.t === "etf" || o?.t === "fund");
+      const got = await page.evaluate((x) => window.__industryScorer.screenerPut(x), { v: u.v, at: u.at, as_of: u.as_of, rows }); log(`${got} screener funds from ${String(u.at || "").slice(0, 10)}`); } catch (e) { log(`screener data unreadable (${e.message}); searching without it`); }
+    else log("no screener data in the exports branch; searching without it");
+  }
 
   // A comparison reads the analyses already written for its tickers (saved in the exports branch by earlier runs).
   if (req.kind === "compare") {

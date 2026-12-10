@@ -189,6 +189,7 @@ Settings: volatility ceiling, ETF count (8–12 by default), maximum cost, exclu
    - Only US-listed ETFs with $200M+ in assets are kept, with no mutual funds and no leveraged or single-stock products.
    - Curated sector, industry, broad, income and bond funds are added.
    - Candidates are screened, their full holdings are matched to industries, and copies of the same index collapse into the cheapest. ETFs you already hold are always kept as candidates.
+   - **The screener's whole ETF list** (the daily "Screener data" build, about 2,800 US ETFs) is ranked for your goals and every industry report's call (`PfSwap.screenPool`): each fund's view comes through its sector weights; then its Sharpe, worst drop, cost, size and 3-year return; plus your income need, risk focus or gaps. Leveraged, allocation, bond, commodity, broad-market, thin, young, too-costly and (unless you allow them) foreign funds are left out. The best 30 overall, the best 3 for each sector the target holds and the 5 most like each fund you hold join the candidates and are measured like the rest.
 5. **The ETF mixes.** A quadratic program does the following:
    - tracks the target industries and companies
    - penalizes overlap and off-target industries
@@ -201,6 +202,12 @@ Settings: volatility ceiling, ETF count (8–12 by default), maximum cost, exclu
    - **Best mix from scratch.**
    - **High conviction:** leans into the target companies.
    - **Simplest:** the fewest ETFs.
+
+**Actions and replacements** (the analysis's "Actions & replacements" tab).
+
+- Every holding gets a shortlist of up to 8 measured ETFs that could take its place (`PfSwap.shortlist`): alike in what they own (bond funds against bond funds), then better on the runs' view, quality, cost and drawdown, with your income or risk focus, and the recommended mix's funds first among equals. A broad index fund can be replaced by any industry fund.
+- The portfolio manager (one Claude call, in place of the older holding-by-holding review) decides keep, add, trim, replace or sell for each holding, picks the replacement from that holding's own shortlist, names up to two more, and writes 2–3 sentences comparing the two directly.
+- Each card shows the action, today's weight and the target, the reasons, the candidates as chips (the pick starred) and the two side by side: returns, our view, our industry calls, volatility, worst drop, Sharpe, beta, cost, yield, quality and assets, with the better side marked, and what each owns. Tapping another chip compares that one instead. New ETFs to buy follow.
 
 **The report card.**
 
