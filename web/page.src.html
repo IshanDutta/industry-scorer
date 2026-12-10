@@ -5907,7 +5907,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (l.mark?.px > 0 && ser?.closes?.length && ser.dates[ser.dates.length - 1] > (l.mark.date || "")) { const ri = Math.round((ser.closes[ser.closes.length - 1] / l.mark.px - 1) * 1000) / 10; since = `<div class="small">Since these calls (${esc(fmtDate(l.date))}): ${esc(co.sym)} is <b class="${ri >= 0 ? "pos-t" : "neg-t"}">${sgP(ri)}</b></div>`; }
     const st = coStale(co);
     const outOfStep = st.calls.length && !working ? `<div class="notice warn small stale-note"><span><b>Out of step with the industry:</b> since these calls, ${esc(st.calls.join("; "))}.</span><button class="sm primary" data-co-lean="1" ${can ? "" : "disabled"}>Update the calls (one call)</button></div>` : "";
-    return sec("co-lean", `Where ${co.sym} is going, and why`, "", callsCard(l, { head, status: outOfStep + status + indLine, nums, since, history: (so?.history?.length || 0) > (rec?.outlook_history?.length || 0) ? so.history : rec?.outlook_history, verdict: "the write-up's verdict", verdictCall: rec.thesis?.verdict?.call }));
+    return sec("co-lean", `Where ${co.sym} is going, and why`, "", callsCard(l, { head, status: outOfStep + status + indLine, nums, since, history: (so?.history?.length || 0) > (rec?.outlook_history?.length || 0) ? so.history : rec?.outlook_history, verdict: "the write-up's verdict", verdictCall: rec?.thesis?.verdict?.call }));
   }
 
 
@@ -12791,12 +12791,14 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       return `<div class="notice info">Pulling ${esc(co.sym)}'s prices since 2007, statements, estimates, ownership and news (a few seconds)</div><div class="shell">${sideNav(companyGroups(co))}<div class="stream">${skRet}${sk(4)}${sk(3)}${sk(5)}${sk(3)}</div></div>`;
     }
     if (co.stage === "error") return notices;
-    const secs = [coSnapshot(co, t), coReturnsAll(co), run ? coLeanBlock(co) : "", run ? coThesis(co, t, ck) : "", run ? coScores(co, t) : "", coPlan(co, t), coNews(co),
-      coPerf(co), coRiskSec(co), coStreet(co), coStress(co),
-      run ? coLandscape(co) : "", run ? coPeers(co) : "", coKpis(co, t), coChain(co, t), coCalls(co),
-      coMacro(co, t), coWorld(co, t), coTrade(co, t), coTech(co),
-      coFund(co), coHealth(co), coValuation(co), coDividends(co), coOwnership(co), coEarnings(co), coBusiness(co),
-      coReg(co, t), coScenDeb(co, t), coCalendar(co, t), run ? coDrivers(co, t) : ""];
+    // One section that can't be drawn (a field missing from saved data) shows a note in its place; it no longer stops the page.
+    const coSafe = (f) => { try { return f(); } catch (e) { console.warn("company section", e); return `<section class="panel"><div class="notice warn small">One section of ${esc(co.sym)}'s page couldn't be shown (${esc(e?.message || e)}). The rest of the page is fine.</div></section>`; } };
+    const secs = [coSafe(() => coSnapshot(co, t)), coSafe(() => coReturnsAll(co)), run ? coSafe(() => coLeanBlock(co)) : "", run ? coSafe(() => coThesis(co, t, ck)) : "", run ? coSafe(() => coScores(co, t)) : "", coSafe(() => coPlan(co, t)), coSafe(() => coNews(co)),
+      coSafe(() => coPerf(co)), coSafe(() => coRiskSec(co)), coSafe(() => coStreet(co)), coSafe(() => coStress(co)),
+      run ? coSafe(() => coLandscape(co)) : "", run ? coSafe(() => coPeers(co)) : "", coSafe(() => coKpis(co, t)), coSafe(() => coChain(co, t)), coSafe(() => coCalls(co)),
+      coSafe(() => coMacro(co, t)), coSafe(() => coWorld(co, t)), coSafe(() => coTrade(co, t)), coSafe(() => coTech(co)),
+      coSafe(() => coFund(co)), coSafe(() => coHealth(co)), coSafe(() => coValuation(co)), coSafe(() => coDividends(co)), coSafe(() => coOwnership(co)), coSafe(() => coEarnings(co)), coSafe(() => coBusiness(co)),
+      coSafe(() => coReg(co, t)), coSafe(() => coScenDeb(co, t)), coSafe(() => coCalendar(co, t)), run ? coSafe(() => coDrivers(co, t)) : ""];
     return `${notices}<div class="shell">${sideNav(companyGroups(co))}<div class="stream">${secs.map((h) => withRead(co, t, h)).join("")}</div></div>`;
   }
   function coThesis(co, t, ck) {
