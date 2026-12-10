@@ -57,7 +57,11 @@ prompts keep `trimC`. It only decorates the DOM the app renders and is skipped i
   - Prices are read from mid-2007 for the stress test. `pfLoad` also reads the 60 biggest companies inside the funds and each
     fund's 25 biggest (`pfInfo`: FMP profile and ratios, kept a week) so industries, regions and valuation are placed company by company. The old Analysis tab (`pfFundTab`, the fund pipeline) is no longer shown.
 - **What to change** = the older analysis (grade, recommended mix, new ETFs). Only the first version is written (on
-  GitHub or here); the others are written when picked.
+  GitHub or here); the others are written when picked. Its **Actions & replacements** tab (`swapView`, maths in
+  `web/pfswap.js`) gives every holding an action, a replacement ETF from its shortlist and the two side by side (ETFs
+  only). The candidates include the screener's whole ETF list ranked for the goals and the industry calls
+  (`PfSwap.screenPool`; the job reads `screener/universe.json.gz`, the page `pfScreenerRows`). The holdings review is
+  `PfSwap.swapPrompt` when the analysis has `swaps` (older analyses keep `PfDeep.holdPrompt`).
 - **Editor**: weights (or amounts) only; no shares, average cost or "bought on" (saving drops shares and avg cost).
 - **Ticker boxes** everywhere (portfolio editor, rebalance, Companies, Compare, Funds) share one search (`bindTickerBox`,
   `cmpLive`: FMP symbol and name search plus EODHD's, which knows the mutual funds FMP doesn't). Search calls get their
@@ -76,7 +80,7 @@ The Screener tab (`renderScreener`, `web/screener.js`) works like Kwanti's scree
 - Searching for one asset ranks the others by how alike they are (`Screener.similar`).
 
 Data:
-- The "Screener data" workflow (`runner/screener.mjs`, monthly and when the sync task finds it 25+ days old) builds every US stock, ETF and mutual fund above a size floor from FMP. It writes exports `screener/universe.json.gz`, which `pack-page.mjs` copies in as `screener.b64.txt` (index.screener).
+- The "Screener data" workflow (`runner/screener.mjs`, every evening from the scheduled task `trig_01Djv3z9x3juwS9mFbLrbKjY`, on the 2nd of the month, and when the sync task finds it 25+ days old) builds every US stock, ETF and mutual fund above a size floor from FMP. It writes exports `screener/universe.json.gz`, which `pack-page.mjs` copies in as `screener.b64.txt` (index.screener).
 - Until the page has that, it builds the list live from FMP for the types picked and fills in risk, fund facts and valuation for the rows on screen (kept in IndexedDB for 30 days).
 - Fund category and style are our own grouping (Kwanti uses Morningstar's). Turnover, tax drag and bond duration and quality aren't available from FMP.
 
@@ -193,6 +197,8 @@ for f in web/*_test.js; do node $f; done # unit tests; apply_test, daily_test an
 cd runner && npm install                 # once (Playwright uses the preinstalled Chromium or Chrome)
 node test/compare-browser.mjs "KO, PEP, VAW"   # Compare tab in a real browser, fake connectors, screenshots in test/.tmp-browser
 node test/compare.mjs <exports dir> KO,PG,XLP  # the GitHub comparison job end to end, fake Claude and FMP, real industry runs
+UG=1 node test/portfolio.mjs <exports dir>     # the portfolio job end to end (reads screener/ too); "written case" and "memo" already fail on main
+node test/portfolio-browser.mjs               # its Actions & replacements tab in a browser, phone and desktop, from that result
 node test/sampler_test.mjs
 ```
 

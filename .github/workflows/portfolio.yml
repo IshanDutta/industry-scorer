@@ -69,7 +69,7 @@ jobs:
           git fetch -q --depth=1 --filter=blob:none origin +refs/heads/exports:refs/remotes/origin/exports
           git worktree add -q --no-checkout exports origin/exports
           if [ "$KIND" = "compare" ]; then (cd exports && git sparse-checkout set --no-cone /cache/ /portfolios/); echo "EXPORTS_REF=origin/exports" >> "$GITHUB_ENV"
-          else (cd exports && git sparse-checkout set --no-cone /cache/ /portfolios/ /runs/); fi
+          else (cd exports && git sparse-checkout set --no-cone /cache/ /portfolios/ /runs/ /screener/); fi
           (cd exports && git checkout -q)
           git ls-tree --name-only origin/exports runs/ | head -40
       - name: Analyze the portfolio
