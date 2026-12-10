@@ -86,6 +86,24 @@ assert.deepStrictEqual(kpi.hot_segments[0].names, ["MU", "NVDA"], "unknown ticke
 assert.strictEqual(kpi.management_signals.length, 1, "uncited management signal dropped");
 assert.strictEqual(kpi.next_triggers[0].event, "TXN earnings", "triggers sorted by date");
 assert(kpi.stats.dropped >= 2);
+// An answer whose unit_economics was never closed: everything after it arrives nested inside it (and pricing_power
+// left open nests the rest one level deeper). The sections are read where they landed.
+{
+  const late = { pricing_power: { level: "strong", who_has_it: "memory", text: "price increases [T1]", evidence: ["T1"],
+    demand_drivers: [{ name: "AI servers", direction: "accelerating", text: "doubling [T1]", evidence: ["T1"] }] },
+    hot_segments: [{ name: "HBM", names: ["MU"], text: "hot", evidence: ["N1"] }],
+    next_triggers: [{ date: "2026-12-17", event: "MU earnings", why: "pricing", names: ["MU"] }] };
+  const k2 = Team.cleanKpi({ summary: "s [T1]", demand_metrics: [], unit_economics: { operating_leverage: "high", incremental_margin: "70%", text: "t", ...late } }, idx, doc);
+  assert.strictEqual(k2.pricing_power.level, "strong", "pricing power found inside unit_economics");
+  assert.strictEqual(k2.demand_drivers.length, 1, "drivers found two levels down");
+  assert.strictEqual(k2.hot_segments[0].name, "HBM");
+  assert.strictEqual(k2.next_triggers.length, 1);
+  assert.strictEqual(k2.unit_economics.operating_leverage, "high", "unit economics itself unchanged");
+  // A well-formed answer reads exactly as before; a top-level section is never replaced by a nested copy.
+  const k3 = Team.cleanKpi({ unit_economics: { text: "t", hot_segments: [{ name: "Nested", text: "x" }] }, hot_segments: [{ name: "Top", text: "y" }] }, idx, doc);
+  assert.strictEqual(k3.hot_segments[0].name, "Top");
+  assert.deepStrictEqual(Team.cleanKpi(null, idx, doc).demand_drivers, []);
+}
 const dig = Team.digest("kpi", kpi);
 assert(dig.includes("TXN data center revenue: +100% y/y"));
 
