@@ -5655,7 +5655,23 @@ Sizes: 4-8 regulators, 0-8 policy items, 0-8 litigation items, 0-8 deals. Empty 
     return list;
   };
 
+  // The KPI answer's sections after unit economics. About 3 answers in 10 forget the brace that closes unit_economics,
+  // so these come back nested inside it (or one level deeper): the answer is whole, only one "}" is out of place.
+  const KPI_LATE = ["pricing_power", "demand_drivers", "supply_drivers", "hot_segments", "cool_segments", "segment_map", "management_signals", "next_triggers"];
+  /** Copy each of `keys` missing at the top of `raw` up from the nearest nested object that has it (never from inside an array). */
+  function hoistKeys(raw, keys) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+    const out = { ...raw }, isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+    let level = Object.values(raw).filter(isObj);
+    for (let depth = 0; depth < 4 && level.length; depth++) {
+      for (const o of level) for (const k of keys) if (out[k] === undefined && o[k] !== undefined) out[k] = o[k];
+      level = level.flatMap((o) => Object.values(o).filter(isObj));
+    }
+    return out;
+  }
+
   function cleanKpi(raw, idx, doc) {
+    raw = hoistKeys(raw, KPI_LATE);
     const { S, Ev, Tk, En, A, stats } = makeCritic(idx, tickersOf(doc));
     const metric = (m) => { const o = { name: S(m.name, 90), value: S(m.value, 80), period: S(m.period, 40), change: S(m.change, 120), vs_cycle: S(m.vs_cycle, 160), explanation: S(m.explanation, 700), evidence: Ev(m.evidence) };
       if (!o.name || !o.value) return null; o.estimate = !o.evidence.length && !/\[[A-Z]{1,2}\d/.test(o.explanation) && !/segment/i.test(o.explanation); return o; };
