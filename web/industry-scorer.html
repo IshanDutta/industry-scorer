@@ -6098,18 +6098,26 @@ JSON shape:
     const s = String(text || ""); const start = s.search(/[\[{]/); if (start < 0) return null;
     const body = s.slice(start);
     try { return JSON.parse(body); } catch {}
-    const stack = []; let inStr = false, esc = false, lastSafe = -1, safeStack = null;
+    // Walk the text keeping a copy (out) that leaves out any closing bracket matching nothing open (a stray "}" the
+    // model added, as in "...]}}]}"), then parse it whole, or cut back to the last complete value and close what is open.
+    const stack = []; let inStr = false, esc = false, out = "", lastSafe = -1, safeStack = null;
     for (let i = 0; i < body.length; i++) {
       const c = body[i];
-      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
-      if (c === '"') { inStr = true; continue; }
-      if (c === "{" || c === "[") stack.push(c);
-      else if (c === "}" || c === "]") { stack.pop(); if (!stack.length) { try { return JSON.parse(body.slice(0, i + 1)); } catch { return null; } } lastSafe = i; safeStack = [...stack]; }
-      else if (c === ",") { lastSafe = i - 1; safeStack = [...stack]; }
+      if (inStr) { out += c; if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') { inStr = true; out += c; continue; }
+      if (c === "{" || c === "[") { stack.push(c); out += c; }
+      else if (c === "}" || c === "]") {
+        if (stack[stack.length - 1] !== (c === "}" ? "{" : "[")) continue; // stray: dropped
+        stack.pop(); out += c;
+        if (!stack.length) { try { return JSON.parse(out); } catch { return null; } }
+        lastSafe = out.length - 1; safeStack = [...stack];
+      }
+      else if (c === ",") { lastSafe = out.length - 1; safeStack = [...stack]; out += c; }
+      else out += c;
     }
     if (lastSafe < 0 || !safeStack) return null;
     const close = safeStack.slice().reverse().map((c) => (c === "{" ? "}" : "]")).join("");
-    try { return JSON.parse(body.slice(0, lastSafe + 1).replace(/,\s*$/, "") + close); } catch { return null; }
+    try { return JSON.parse(out.slice(0, lastSafe + 1).replace(/,\s*$/, "") + close); } catch { return null; }
   }
 
   function verdictPrompt(doc, bodies, books, ctx, T) {
@@ -18865,6 +18873,10 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (kpiCut(kr)) full.kpi = "the KPI analysis was cut short";
     else if (kr && Patch.cuts({ d: kr.demand_metrics, p: kr.profitability_metrics }).length) full.kpi = "KPI figures were cut off mid-number";
     if (chainBroken(r("chain"))) full.chain = "no customers or suppliers came back from FMP";
+    // A country on the trade map whose deep dive never came back (its answer failed, so only the industry's risks were
+    // kept and the US relationship is blank): the trade section is written again, country deep dives included.
+    const blank = (r("trade")?.countries || []).filter((c) => !String(c?.relationship?.summary || "").trim()).map((c) => c.country);
+    if (blank.length) full.trade = `no deep dive came back for ${blank.join(", ")}`;
     if (!cr && hasTx) full.calls = "the earnings-call read is missing";
     else if (cr && hasTx && Patch.cuts({ c: cr.companies }).length) full.calls = "earnings-call guidance was cut off mid-number";
     const bodies = regBodies(name), missingBooks = bodies.map((b) => RegBook.bodyKey(b.name)).filter((k) => !bookDoc(name, k));
@@ -18875,7 +18887,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     const restore = bodies.map((b) => RegBook.bodyKey(b.name)).filter((k) => { const d = bookDoc(name, k); return d?.raw && !("analysis" in (d.fact_check || {})); });
     const rv = rep(name, "regverdict"); const restoreVerdict = !!(rv?.raw && !("analysis" in (rv.fact_check || {})));
     const fill = fillTargets(name).reduce((a, t) => a + Patch.cuts(t.obj).length, 0);
-    return { full, missingBooks, restore, restoreVerdict, fill };
+    return { full, missingBooks, restore, restoreVerdict, fill, blank };
   }
   const repairEmpty = (p) => !Object.keys(p.full).length && !p.restore.length && !p.restoreVerdict && !p.fill;
   // Where cut passages live: the reports, the lead analysis and the rule books.
@@ -18934,7 +18946,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       const list = (names || rec?.done?.H || rec?.names || []).filter((n) => !rec?.skip?.[n]);
       dr.label = "Market data, the macro catalog and the news wire (no Claude)";
       await refreshBenchmark(); await detectEod(); await sharedResearch();
-      const plans = {};
+      const plans = {}, tradeOk = new Set();
       for (const n of list) { if (!(await loadInto(n))) continue; const p = repairPlan(n); if (!repairEmpty(p)) plans[n] = p; dropFromMemory(n); }
       const todo = Object.keys(plans); dr.of = todo.length;
       const n0 = Object.entries(plans).map(([n, p]) => ({ kind: "info", text: `${n}: ${[...Object.entries(p.full).map(([k, w]) => `${k} (${w})`), p.restore.length ? `${p.restore.length} rule books' reasoning to bring back` : "", p.restoreVerdict ? "the verdict's reasoning to bring back" : "", p.fill ? `${p.fill} passages to finish` : ""].filter(Boolean).join("; ")}` }));
@@ -19019,11 +19031,22 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
           // What was repaired, for the strategist's update that follows (Daily update with refresh=true).
           const parts = [...new Set([...Object.keys(p.full), ...(docs.some((x) => x.again) ? ["rulebook"] : []), ...done.map((x) => x.key.startsWith("book:") ? "rulebook" : x.key)])];
           if (S.agents[sl]?.result && parts.length) S.agents[sl] = jsonSafe({ ...S.agents[sl], result: { ...S.agents[sl].result, repaired: { date: today(), parts, updated: null } } });
+          // Countries whose deep dive is now written (for clearing the sector's old "Trade-relations analyst" failures).
+          // A country counts as fixed when the rewritten report has its deep dive, or no longer names it.
+          if (p.full.trade) { const now = rep(name, "trade")?.result?.countries || [];
+            for (const c of p.blank) { const x = now.find((y) => String(y?.country).toLowerCase() === c.toLowerCase()); if (!x || String(x.relationship?.summary || "").trim()) tradeOk.add(c.toLowerCase()); } }
           dr.revised.push(name);
           await doFlush(name);
         } catch (e) { dr.failed.push(`${name}: ${FATAL.has(e?.code) ? errText(e) : e?.message || sampleErr(e)}`); if (FATAL.has(e?.code)) throw e; }
         finally { dr.done.push(name); dr.working.delete(name); dr.label = `${dr.done.length} of ${dr.of} industries repaired`; dropFromMemory(name); }
       }, null);
+      // A sector's failed country step ("Trade-relations analyst (retry): North Korea: ...") is dropped once every
+      // country it names has its deep dive again.
+      if (tradeOk.size) {
+        const r0 = await secGet(sector), fs0 = r0?.failed_steps || [];
+        const keep = fs0.filter((x) => { const m = /^Trade-relations analyst(?: \(retry\))?: (.+?): /.exec(String(x)); return !(m && m[1].split(/,\s*/).every((c) => tradeOk.has(c.toLowerCase()))); });
+        if (r0 && keep.length < fs0.length) { const r1 = jsonSafe({ ...r0, failed_steps: keep }); await idbPut(secKey(sector), r1); S.sectorRec[sector] = r1; }
+      }
       S.notices = [...n0, { kind: "info", text: `Repair of ${sector}: ${dr.revised.length} of ${dr.of} industries. Done: ${dr.sections.join(" | ") || "nothing"}${dr.sectionsFailed.length ? `. Failed: ${dr.sectionsFailed.join(" | ")}` : ""}${dr.failed.length ? `. Industries failed: ${dr.failed.join(" | ")}` : ""}.` }];
     } catch (e) { S.notices = [...S.notices, { kind: "err", text: `The repair stopped: ${FATAL.has(e?.code) ? errText(e) : e?.message || sampleErr(e)}` }]; }
     finally { S.dailyRun = null; renderAll(); }
