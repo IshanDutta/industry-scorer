@@ -131,6 +131,12 @@ console.log("fundan ok (phases 3-4)");
     { world: [{ id: "WS1", effect: "hurts", magnitude: "high", why: "z [WS1]" }], reads: {} }]);
   const wm = A.cleanPart("world", m, dz4.idx);
   assert(wm.w.macro_overall.regime === "headwind" && wm.w.indicators.length === 1 && wm.w.world.length === 1, "halves merge into one part");
+  // with 10 or more indicators the macro rows are shared by two calls, and their rows are put together
+  const dz10 = { ...dz4, idx: Object.fromEntries(Object.entries(dz4.idx).filter(([k]) => !/^MI\d+$/.test(k))) }; for (let k = 1; k <= 12; k++) dz10.idx["MI" + k] = dz4.idx.MI1;
+  assert.deepStrictEqual(A.jobsOf("world", dz10), ["world_macro", "world_ind", "world_events"]); assert.deepStrictEqual(A.jobsOf("world", { idx: { MI1: {} } }), ["world_macro", "world_events"]);
+  const pm = A.partPrompt(fd4, dz10, "world_macro", "2026-11-09"), pi = A.partPrompt(fd4, dz10, "world_ind", "2026-11-09");
+  assert(/ONLY for MI1, MI2, MI3, MI4, MI5 \(/.test(pm) && /ONLY for MI6, MI7, MI8, MI9, MI10, MI11, MI12;/.test(pi) && pi.includes('"indicators"') && !pi.includes('"macro_overall"'), "macro rows shared");
+  const rowsM = A.mergeHalves([{ indicators: [{ id: "MI1" }] }, { indicators: [{ id: "MI6" }] }]).indicators.map((x) => x.id); assert.deepStrictEqual(rowsM, ["MI1", "MI6"]);
   console.log("fundan ok (halves)", Object.values(ph).map((x) => x.length).join(" "));
 }
 // plans never put more than 15% of a portfolio in one fund; the fit carries its comparison with the benchmark
