@@ -82,9 +82,6 @@ jobs:
           EODHD_MCP_HEADERS: ${{ secrets.EODHD_MCP_HEADERS }}
           CLAUDE_BUDGET_USD: ${{ inputs.budget || '15' }}
           JOB_FMP_GAP_MS: ${{ vars.FMP_GAP_MS || '' }}
-          # The parts of one analysis start within seconds of each other: a 5-minute cache costs 1.25x to write, the
-          # 1-hour one 2x, so the short one is the cheaper of the two here.
-          CLAUDE_CACHE_TTL: 5m
         run: node --max-old-space-size=8192 portfolio.mjs --request "$RUNNER_TEMP/request.json" --exports ../exports --out ../out --deadline-min 65
       - name: Save the result in the exports branch
         env:
