@@ -117,6 +117,9 @@
   const CALL = `{"call": "${LEVELS.join(" | ")}", "why": "3-4 sentences: where it goes over this window and the two or three things that decide it, with the specific numbers", "for": ["2-3 short reasons on the call's side"], "against": ["the case against: 1-2 short reasons, and why they lose"], "flips_it": "one measurable, dated condition that would flip this call"}`;
   // An industry's calls are written out in full: the reasoning, every reason on each side, and what to watch, with numbers and dates.
   const CALL_FULL = `{"call": "${LEVELS.join(" | ")}", "why": "a full paragraph of 6-9 sentences: where it goes over this window and roughly how far (the range), the three to five things that decide it, each with its number, date and source ID, how they interact, and what the history and the statistical model say for this window", "for": ["4-6 reasons on the call's side, each a full sentence with its number, date or source ID"], "against": ["2-4 reasons against, each a full sentence, and why each loses (or what would make it win)"], "watch": ["3-5 dated things to watch in this window, each: the date, what to look for, and what it would mean for this call"], "flips_it": "one or two measurable, dated conditions that would flip this call"}`;
+  // A company's or fund's call also says how it got there from code's starting point: the moves, each tied to one component.
+  const MOVES = `, "moves": [{"input": "the component (one of the keys above)", "move": "+1 | +0.5 | -0.5 | -1 (notches from the starting point)", "why": "one short sentence with the number"}]`;
+  const withMoves = (call) => call.replace(/}$/, MOVES + "}");
   const schemaFor = (inputs, call = CALL) => `{"headline": "one sentence: where it's going and why",
  "evidence": [{"input": "${inputs.map(([k]) => k).join(" | ")}", "points": "up | down | mixed", "weight": 1, "why": "one sentence with the number that matters"}],
  "calls": {"1M": ${call}, "3M": {...}, "6M": {...}, "12M": {...}},
@@ -130,6 +133,13 @@
 - For each call, put the strongest case against it in "against" and say why it loses. Square the calls with the history and the statistical model; where you go against them, say why.
 - Plain words, specific numbers, no hedging filler.`;
 
+  /** How each call gets from code's starting point to the analyst's own: the moves, which must add up. */
+  const MOVES_RULE = (who) => `- For each window, list the "moves" that take code's starting point to your call: each names ONE component (its key), how far it moves ${who} (+1 or -1 notch, or +0.5 / -0.5 for a nudge) and why in one short sentence with the number. At most 6 moves a window. They must add up: the starting score plus your moves gives your call (a score of 2.5 or more is "strongly", 1.5 to 2.5 plain "bullish"/"bearish", under 1.5 "slightly"; minus for bearish). Keep the starting point and the list is empty. This is how the reader sees what decided each call, so name the components that really did.`;
+  /** The score a list of moves lands on, from a starting score; and the call it gives. */
+  function landed(start, moves) {
+    const s = Math.round(((Number(start) || 0) + (moves || []).reduce((a, m) => a + (Number(m.move) || 0), 0)) * 100) / 100, m = Math.abs(s);
+    return { score: s, call: s === 0 ? null : `${m < 1.5 ? "slightly " : m >= 2.5 ? "strongly " : ""}${s > 0 ? "bullish" : "bearish"}` };
+  }
   /** The industry's prompt: the digest, one call. */
   function prompt(name, today, dig) {
     return `You are the head of research for the US-listed "${name}" industry. Today is ${today}. Your team's work, every component cut to its conclusions, is below. Use ALL of it to say WHERE THE INDUSTRY IS GOING over the next month, 3 months, 6 months and 12 months, and why.
@@ -169,10 +179,11 @@ ${(c.news || []).length ? `\n## RECENT NEWS\n${c.news.slice(0, 12).map((x) => `$
 
 ${RULES(c.sym, CO_INPUTS)}
 - Start from the industry's outlook, then say where ${c.sym} departs from it and why.${c.prior ? `
-- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").` : ""}
+- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").
+${MOVES_RULE(c.sym)}` : ""}
 
 Reply with ONLY this JSON (all four windows):
-${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdict")}`;
+${schemaFor(CO_INPUTS, c.prior ? withMoves(CALL) : CALL).replace("the lead's verdict", "the industry lead's verdict")}`;
   }
 
   /** Tally the evidence: +1 up, -1 down, 0 mixed, times its weight. score in [-1, 1]. */
@@ -193,9 +204,18 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
     if (HZ.some((h) => !out.calls[h])) iss.push(`No call for ${HZ.filter((h) => !out.calls[h]).join(", ")}.`);
     return iss;
   }
+  /** The moves from code's starting point must land on the call (only where there's a starting point). Not a reason to
+   * send the calls back on its own (that would cost a second call and a minute): the page shows where they land. */
+  function moveChecks(out) {
+    const iss = [];
+    for (const h of HZ) { const c = out.calls[h], st = out.start?.[h]; if (!c || !isNum(st)) continue;
+      const L = landed(st, c.moves);
+      if (L.call !== c.call) iss.push(`${h}: the starting score ${st > 0 ? "+" : ""}${st} plus the moves listed (${(c.moves || []).map((m) => `${m.input} ${m.move > 0 ? "+" : ""}${m.move}`).join(", ") || "none"}) gives ${L.score > 0 ? "+" : ""}${L.score} (${L.call || "no call"}), but the call is ${c.call}: fix the moves or the call.`); }
+    return iss;
+  }
 
   /** Clean the answer; add the tally and code's checks. */
-  function clean(raw, { today = "", inputs = INPUTS } = {}) {
+  function clean(raw, { today = "", inputs = INPUTS, prior = null } = {}) {
     const trim = (s) => String(s ?? "").replace(/\s+/g, " ").trim(); // saved text is kept whole
 
     if (!raw || typeof raw !== "object") return null;
@@ -203,7 +223,9 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
     const list = (a, n, k) => (Array.isArray(a) ? a : a ? [a] : []).slice(0, n).map((x) => trim(x, k)).filter(Boolean);
     const calls = {};
     for (const h of HZ) { const c = raw.calls?.[h] || raw.calls?.[h.toLowerCase()]; const l = level(c?.call); if (!l) continue;
-      calls[h] = { call: l, why: trim(c.why, 1000), for: list(c.for, 6, 240), against: list(c.against, 4, 280), ...(c.watch ? { watch: list(c.watch, 5, 300) } : {}), flips_it: trim(c.flips_it, 260) }; }
+      calls[h] = { call: l, why: trim(c.why, 1000), for: list(c.for, 6, 240), against: list(c.against, 4, 280), ...(c.watch ? { watch: list(c.watch, 5, 300) } : {}), flips_it: trim(c.flips_it, 260) };
+      if (Array.isArray(c.moves)) calls[h].moves = c.moves.slice(0, 8).map((m) => { const k = keyOf(m?.input, inputs), v = Math.max(-2, Math.min(2, Math.round((parseFloat(String(m?.move ?? "").replace(/[^0-9.+-]/g, "")) || 0) * 2) / 2));
+        return k && v ? { input: k, label: IL[k], move: v, why: trim(m?.why, 300) } : null; }).filter(Boolean); }
     if (!Object.keys(calls).length) return null;
     const seen = new Set(), evidence = [];
     for (const e of Array.isArray(raw.evidence) ? raw.evidence : []) {
@@ -214,7 +236,11 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
     evidence.sort((a, b) => IK.indexOf(a.input) - IK.indexOf(b.input));
     const out = { v: 3, date: today, headline: trim(raw.headline, 300), calls, evidence, tally: tally(evidence), missing: IK.filter((k) => !seen.has(k)),
       verdict: { agrees: raw.verdict?.agrees !== false && lc(raw.verdict?.agrees) !== "false", why: trim(raw.verdict?.why, 400) } };
+    // Code's starting point, kept with the calls so the page can show the whole path: its score and its parts, per window.
+    if (prior) { out.start = {}; out.start_parts = {};
+      for (const h of HZ) if (prior[h] && isNum(prior[h].score)) { out.start[h] = prior[h].score; out.start_parts[h] = (prior[h].parts || []).map((p) => ({ label: trim(p.label, 200), adj: p.adj, ...(p.items ? { items: p.items } : {}) })); } }
     out.checks = checks(out);
+    const mi = moveChecks(out); if (mi.length) out.move_checks = mi;
     if (out.missing.length > 4) out.checks.push(`${out.missing.length} components weren't weighed: ${out.missing.map((k) => IL[k]).join(", ")}.`);
     out.consistent = !out.checks.length;
     return out;
@@ -223,13 +249,14 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
   /** Only when code finds a contradiction: one small fix (the answer and the findings; no digest). */
   function repairPrompt(who, today, o, issues, inputs = INPUTS, { full = false } = {}) {
     return `You made the calls below on where ${who} is going (its own direction over each window). Today is ${today}. Code found problems:
-${issues.map((i) => "- " + i).join("\n")}
+${[...issues, ...(o.move_checks || [])].map((i) => "- " + i).join("\n")}
 
 YOUR ANSWER
 ${JSON.stringify({ headline: o.headline, evidence: o.evidence.map(({ input, points, weight, why }) => ({ input, points, weight, why })), calls: o.calls, verdict: o.verdict })}
 
-Fix them: correct the evidence if it's wrong, or the calls (and their "why") if they are. A call that flips direction between windows must say what changes in between.${full ? " Keep every call written out in full (the whole reasoning, every reason, what to watch); change only what the problems need." : ""} Reply with ONLY the complete corrected answer in the same JSON shape:
-${schemaFor(inputs, full ? CALL_FULL : CALL)}`;
+${o.start ? `Code's starting score for each window: ${HZ.filter((h) => isNum(o.start[h])).map((h) => `${h} ${o.start[h] > 0 ? "+" : ""}${o.start[h]}`).join(", ")}. Each window's moves must add up from it to the call.
+` : ""}Fix them: correct the evidence if it's wrong, or the calls (and their "why") if they are. A call that flips direction between windows must say what changes in between.${full ? " Keep every call written out in full (the whole reasoning, every reason, what to watch); change only what the problems need." : ""} Reply with ONLY the complete corrected answer in the same JSON shape:
+${schemaFor(inputs, full ? CALL_FULL : o.start ? withMoves(CALL) : CALL)}`;
   }
 
   /** Until it has been made: provisional, read off the earlier calls (no Claude). */
@@ -258,7 +285,7 @@ ${schemaFor(inputs, full ? CALL_FULL : CALL)}`;
     return out.sort((a, b) => (a.importance === "high") === (b.importance === "high") ? (a.date < b.date ? -1 : 1) : a.importance === "high" ? -1 : 1).slice(0, 6).sort((a, b) => (a.date < b.date ? -1 : 1));
   }
 
-  const Outlook = { HZ, HZ_LABEL, DAYS, LEVELS, SIGN, level, cls, label, INPUTS, CO_INPUTS, keyOf, digest, prompt, coPrompt, schemaFor, SCHEMA, tally, checks, clean, repairPrompt, provisional, outlookOf, flipped, line, histOf, windowEvents };
+  const Outlook = { HZ, HZ_LABEL, DAYS, LEVELS, SIGN, level, cls, label, INPUTS, CO_INPUTS, keyOf, digest, prompt, coPrompt, schemaFor, SCHEMA, CALL, withMoves, MOVES_RULE, landed, tally, checks, clean, repairPrompt, provisional, outlookOf, flipped, line, histOf, windowEvents };
   if (typeof module !== "undefined" && module.exports) module.exports = Outlook;
   else root.Outlook = Outlook;
 })(typeof window !== "undefined" ? window : globalThis);
