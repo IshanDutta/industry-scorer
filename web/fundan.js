@@ -252,7 +252,8 @@
     exposures: {},
   };
   // The industry reports each analyst gets beside its dossier (the keys of each digest's "reads"): lean on these.
-  const PART_IND = { core: ["val", "fund", "health", "earn", "fit", "div", "cycle"], calls: ["calls", "stress", "fit"], markets: ["perf", "risk", "street", "news", "stress", "tech", "div", "earn"], context: ["cycle", "macro"], world: ["macro", "world"], exposures: ["trade", "reg"] };
+  const PART_IND = { core: ["val", "fund", "health", "earn", "fit", "div", "cycle"], calls: ["calls", "stress", "fit"], markets: ["perf", "risk", "street", "news", "stress", "tech", "div", "earn"], context: ["cycle", "macro"], world: ["macro", "world"], exposures: ["trade", "reg"],
+    world_macro: ["macro"], world_events: ["world"], exp_trade: ["trade"], exp_rules: ["reg"] };
   const SCHEMA = {
     core: `{"headline": "one sentence: what owning this fund means now",
  "verdict": {"call": "attractive | neutral | unattractive", "summary": "2-3 sentences: is it worth owning now, and for whom"},
@@ -306,6 +307,18 @@ Sizes: one entry for EVERY indicator MI and every situation WS listed. Size ever
  ${READ(PANELS.exposures)}}
 Sizes: one entry for EVERY country TC, rule RL, item LI and outside holding O listed.`,
   };
+  // The two biggest parts are each written as two halves at once (the same fields, words and rules, cut where the second
+  // half's first field starts), so the slowest call takes about half as long; the halves' answers are merged into the
+  // one part before cleaning, so what's saved and shown is unchanged.
+  const SPLIT = { world: ["world_macro", "world_events"], exposures: ["exp_trade", "exp_rules"] };
+  const SPLIT_OF = Object.fromEntries(Object.entries(SPLIT).flatMap(([p, hs]) => hs.map((h) => [h, p])));
+  const cutSchema = (src, from, to, sizes) => { const body = src.slice(src.indexOf(from), to ? src.indexOf(to) : src.indexOf(' "reads"')).trimEnd().replace(/,$/, "");
+    return `{${body.replace(/^{/, "")},\n "reads": {}}\nSizes: ${sizes}`; };
+  SCHEMA.world_macro = cutSchema(SCHEMA.world, '{"macro_overall"', ' "world_overall"', 'one entry for EVERY indicator MI listed. Size every "hit" and the "pain" from the stress test and the measured sensitivities; never invent a number. "vs_industries": whether the fund feels it the same as its industries\' reports say, more, less, or the other way (holdings, weights).');
+  SCHEMA.world_events = cutSchema(SCHEMA.world, '"world_overall"', null, 'one entry for EVERY situation WS listed. "vs_industries": whether the fund feels it the same as its industries\' reports say, more, less, or the other way (holdings, weights).');
+  SCHEMA.exp_trade = cutSchema(SCHEMA.exposures, '{"trade_overall"', ' "reg_overall"', "one entry for EVERY country TC listed.") .replace(/,\n "reads"/, `,\n${SCHEMA.exposures.slice(SCHEMA.exposures.indexOf(' "outside"'), SCHEMA.exposures.indexOf(' "reads"')).trimEnd().replace(/,$/, "")},\n "reads"`).replace("country TC listed.", "country TC and outside holding O listed.");
+  SCHEMA.exp_rules = cutSchema(SCHEMA.exposures, '"reg_overall"', ' "outside"', "one entry for EVERY rule RL and item LI listed.");
+  Object.assign(PANELS, { world_macro: {}, world_events: {}, exp_trade: {}, exp_rules: {} });
   /** The industry report reads each fund panel sits next to (the keys of each digest's "reads"). */
   const PANEL_IND = { macro_ind: [], active: [], score: ["fit"], cycle: ["cycle"], season: ["calls", "earn"], debates: [], holdings: ["fit"], industries: ["cycle"], valuation: ["val"], fundamentals: ["fund", "health", "earn"], income: ["div"], perf: ["perf"], risk: ["risk"], calendar: ["calls"],
     times: [], stress: ["stress"], sens: [], look: ["fit"], tech: ["tech"], street: ["street"], news: ["news"], dist: ["div"], trade: ["trade"], regulation: ["reg"], world: ["world"] };
@@ -323,7 +336,8 @@ Sizes: one entry for EVERY country TC, rule RL, item LI and outside holding O li
     const lines = keys.map((k) => { const r = indReads(fd.cov, fd.digests, k, 2); return r.length ? `${IND_READ_LABEL[k]}: ${r.map((x) => `${x.industry} (${pc(x.weight)} of the fund): ${trim(x.text, 220)}`).join(" | ")}` : ""; }).filter(Boolean);
     return lines.length ? `## WHAT ITS BIGGEST INDUSTRIES' OWN REPORTS SAY (the page shows these next to your work: build on them, say where the fund differs, never repeat them)\n${lines.join("\n")}` : "";
   }
-  const BLOCKS = { core: ["base", "score", "hold", "val", "tech"], calls: ["base", "score", "perf", "val", "cal", "deb", "tech"], markets: ["base", "score", "hold", "perf", "cal", "tech"], context: ["base", "perf", "ind", "cyc", "tech"], world: ["base", "aff_macro", "aff_world"], exposures: ["base", "hold", "aff_trade", "aff_reg"] };
+  const BLOCKS = { core: ["base", "score", "hold", "val", "tech"], calls: ["base", "score", "perf", "val", "cal", "deb", "tech"], markets: ["base", "score", "hold", "perf", "cal", "tech"], context: ["base", "perf", "ind", "cyc", "tech"], world: ["base", "aff_macro", "aff_world"], exposures: ["base", "hold", "aff_trade", "aff_reg"],
+    world_macro: ["base", "aff_macro"], world_events: ["base", "aff_world"], exp_trade: ["base", "hold", "aff_trade"], exp_rules: ["base", "hold", "aff_reg"] };
   const INTRO = {
     core: "You write part one of a six-part analysis of this fund; colleagues write the calls, the context and the exposures at the same time. Write ONLY: the verdict, the thesis, the benchmark view, strategy, valuation, quality, the peer view, risks, catalysts, watch, fit and your panel reads.",
     markets: "You write the markets part of a six-part analysis: the fund's returns, its risk profile and how it behaves in crises, its trend, Wall Street's view of its holdings, the news, the distributions and the earnings season, and your panel reads. Colleagues write the rest at the same time.",
@@ -331,6 +345,10 @@ Sizes: one entry for EVERY country TC, rule RL, item LI and outside holding O li
     context: "You write part three of a six-part analysis: what drives the fund, each industry row, the macro (with the fund's own measured sensitivities), each world event, its industries' cycle, and your panel reads. Colleagues write the rest at the same time.",
     world: "You write the macro and world-events part of a six-part analysis, the way the company page reads its industry's report: for this fund, every indicator its industries' macro reports read and every world situation their world-events reports follow, row by row, with the overall read of each, and your panel reads. Colleagues write the rest at the same time.",
     exposures: "You write the trade and regulation part of a six-part analysis, the way the company page reads its industry's report: for this fund, every country on its industries' trade maps, every rule in their rule books and every policy, litigation and deal item, row by row, with the overall read of each, the holdings the analysis can't see, and your panel reads. Colleagues write the rest at the same time.",
+    world_macro: "You write the macro half of the macro and world-events part of a six-part analysis, the way the company page reads its industry's report: for this fund, every indicator its industries' macro reports read, row by row, with the overall read. A colleague writes the world events, and others the rest, at the same time.",
+    world_events: "You write the world-events half of the macro and world-events part of a six-part analysis, the way the company page reads its industry's report: for this fund, every world situation its industries' world-events reports follow, row by row, with the overall read. A colleague writes the macro, and others the rest, at the same time.",
+    exp_trade: "You write the trade half of the trade and regulation part of a six-part analysis, the way the company page reads its industry's report: for this fund, every country on its industries' trade maps, row by row, with the overall read, and the holdings the analysis can't see. A colleague writes the regulation, and others the rest, at the same time.",
+    exp_rules: "You write the regulation half of the trade and regulation part of a six-part analysis, the way the company page reads its industry's report: for this fund, every rule in its industries' rule books and every policy, litigation and deal item, row by row, with the overall read. A colleague writes the trade, and others the rest, at the same time.",
   };
   /** The prompt for one part ("core" | "calls" | "context" | "exposures"). dz: dossier(). */
   function partPrompt(fd, dz, part, today) {
@@ -394,6 +412,10 @@ HOW TO MAKE THE CALLS
 Reply with ONLY this JSON (all four windows):
 ${O.schemaFor(FUND_INPUTS).replace("the lead's verdict", "the fund write-up's verdict")}`;
   }
+  /** The prompts one part is written with: itself, or its two halves. */
+  const jobsOf = (part) => SPLIT[part] || [part];
+  /** Two halves' answers as the one part's answer (each half writes different fields; "reads" are merged). */
+  const mergeHalves = (outs) => { const o = {}; for (const x of outs) if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) o[k] = k === "reads" ? { ...(o.reads || {}), ...(v || {}) } : v; return o; };
   /** The outlook's answer, cleaned and checked by the company page's code (the same levels, tally and checks). */
   const cleanOutlook = (raw, today) => O.clean(raw, { today, inputs: FUND_INPUTS });
 
@@ -483,7 +505,7 @@ ${O.schemaFor(FUND_INPUTS).replace("the lead's verdict", "the fund write-up's ve
   /** Why the saved analysis is out of date: the step-3 rules, on the step-3 fingerprint. */
   const changes = (a, b) => P.changes(a, b);
 
-  const FundAn = { MAX_SIZE, PANEL_IND, IND_READ_LABEL, indReads, indReadsBlock, FUND_INPUTS, windows, prior, priorText, indCalls, outlookPrompt, cleanOutlook, provisional, streetLook, sentimentLook, holdings, concentration, extras, calendar, dossier, partPrompt, cleanPart, checks, changes, PANELS, PARTS: ["core", "calls", "markets", "context", "world", "exposures"], CALLV };
+  const FundAn = { MAX_SIZE, PANEL_IND, IND_READ_LABEL, indReads, indReadsBlock, FUND_INPUTS, windows, prior, priorText, indCalls, outlookPrompt, cleanOutlook, provisional, streetLook, sentimentLook, holdings, concentration, extras, calendar, dossier, partPrompt, cleanPart, checks, changes, PANELS, PARTS: ["core", "calls", "markets", "context", "world", "exposures"], SPLIT, SPLIT_OF, jobsOf, mergeHalves, CALLV };
   if (typeof module !== "undefined" && module.exports) module.exports = FundAn;
   else root.FundAn = FundAn;
 })(typeof window !== "undefined" ? window : globalThis);

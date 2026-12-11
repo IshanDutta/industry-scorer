@@ -7597,10 +7597,12 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const ctl = new AbortController(); fd.ctl = ctl; fd.writing = true; fd.fullErr = null; fd.partial = {}; fd.writeStart = Date.now(); renderFund();
     fundCard(fd); const dz = FundAn.dossier(fd, today()), raw = {}; let last = 0;
     const show = () => { if (S.fund !== fd || Date.now() - last < 800) return; last = Date.now(); renderFund(); };
+    // A part is one call, or (the two biggest) two halves at once whose answers are merged before cleaning.
     const one = async (part) => {
-      const out = await sampleJson(pfP(fd, FundAn.partPrompt(fd, dz, part, today())), { modelTier: "complex", signal: ctl.signal, cache: false,
-        onText: ({ text }) => { const v = RegBook.repairJson(text); if (v && typeof v === "object") { fd.partial[part] = FundAn.cleanPart(part, v, dz.idx).w; show(); } } });
-      raw[part] = FundAn.cleanPart(part, out, dz.idx); fd.partial[part] = raw[part].w; show(); return raw[part];
+      const jobs = FundAn.jobsOf(part), live = {};
+      const outs = await Promise.all(jobs.map((job) => sampleJson(pfP(fd, FundAn.partPrompt(fd, dz, job, today())), { modelTier: "complex", signal: ctl.signal, cache: false,
+        onText: ({ text }) => { const v = RegBook.repairJson(text); if (v && typeof v === "object") { live[job] = v; fd.partial[part] = FundAn.cleanPart(part, FundAn.mergeHalves(jobs.map((j) => live[j])), dz.idx).w; show(); } } })));
+      raw[part] = FundAn.cleanPart(part, FundAn.mergeHalves(outs), dz.idx); fd.partial[part] = raw[part].w; show(); return raw[part];
     };
     try {
       const parts = FundAn.PARTS, res = await Promise.allSettled(parts.map(one));

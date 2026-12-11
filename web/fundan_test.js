@@ -118,6 +118,20 @@ console.log("fundan ok (phases 3-4)");
     items: [{ id: "LI1", effect: "mixed", materiality: "low", next: "n", why: "w" }], reg_overall: { stance: "headwind", summary: "s", timeline: [{ date: "2027-01", event: "e", why: "y" }] } }, dz4.idx);
   assert(e.w.trade[0].freeze === "f" && e.w.regulation[0].cost === "$1B" && e.w.items[0].next === "n" && e.w.reg_overall.timeline.length === 1);
   console.log("fundan ok (macro, world, trade, regulation tables)", pw.length, pe.length);
+  // the two biggest parts are written as two halves: each half gets only its own tables and fields, and the merged
+  // answer cleans to the same part
+  const ph = Object.fromEntries(["world_macro", "world_events", "exp_trade", "exp_rules"].map((h) => [h, A.partPrompt(fd4, dz4, h, "2026-11-09")]));
+  assert(ph.world_macro.includes("[MI1]") && !ph.world_macro.includes('"world_overall"') && ph.world_macro.includes('"indicators"'), "macro half");
+  assert(ph.world_events.includes("[WS1]") && !ph.world_events.includes('"macro_overall"') && ph.world_events.includes('"world"'), "world half");
+  assert(ph.exp_trade.includes("[TC1]") && ph.exp_trade.includes('"outside"') && !ph.exp_trade.includes('"regulation"'), "trade half");
+  assert(ph.exp_rules.includes("[RL1]") && ph.exp_rules.includes('"items"') && !ph.exp_rules.includes('"trade_overall"'), "rules half");
+  assert(ph.world_macro.length < pw.length && ph.world_events.length < pw.length && ph.exp_trade.length < pe.length && ph.exp_rules.length < pe.length, "each half is smaller");
+  assert.deepStrictEqual(A.jobsOf("world"), ["world_macro", "world_events"]); assert.deepStrictEqual(A.jobsOf("core"), ["core"]);
+  const m = A.mergeHalves([{ macro_overall: { regime: "Headwind", summary: "s [MI1]" }, indicators: [{ id: "MI1", effect: "Headwind", relevance: "high", why: "w" }], reads: {} },
+    { world: [{ id: "WS1", effect: "hurts", magnitude: "high", why: "z [WS1]" }], reads: {} }]);
+  const wm = A.cleanPart("world", m, dz4.idx);
+  assert(wm.w.macro_overall.regime === "headwind" && wm.w.indicators.length === 1 && wm.w.world.length === 1, "halves merge into one part");
+  console.log("fundan ok (halves)", Object.values(ph).map((x) => x.length).join(" "));
 }
 // plans never put more than 15% of a portfolio in one fund; the fit carries its comparison with the benchmark
 {

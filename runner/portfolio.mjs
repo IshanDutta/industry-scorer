@@ -155,7 +155,11 @@ async function main() {
   // branch as cache/indDigest.json.gz, each tied to its run's save time, so a new save rebuilds only that one.
   const cacheFile = join(resolve(args.exports || "exports"), "cache", "indDigest.json.gz");
   let digestIn = 0;
-  if (existsSync(cacheFile)) try { const dc = readMaybeGz(cacheFile); digestIn = await page.evaluate((x) => window.__industryScorer.cachePut("indDigest", x), dc); log(`${digestIn} industry digests from earlier jobs`); } catch (e) { log(`industry digest cache unreadable (${e.message}); building them`); }
+  // What each kept digest was built from (its run's save time): the job saves the cache back when any entry is new or
+  // rebuilt, so a refreshed industry run is digested once, not by every later fund job.
+  const digestSig = (dc) => Object.entries(dc?.runs || {}).map(([sl, e]) => `${sl}@${e?.saved_at || ""}@${e?.dg?.v ?? ""}`).sort().join("|");
+  let sigIn = "";
+  if (existsSync(cacheFile)) try { const dc = readMaybeGz(cacheFile); sigIn = digestSig(dc); digestIn = await page.evaluate((x) => window.__industryScorer.cachePut("indDigest", x), dc); log(`${digestIn} industry digests from earlier jobs`); } catch (e) { log(`industry digest cache unreadable (${e.message}); building them`); }
   if (industries < 8) { console.error("Too few industry runs in the exports branch to build a target distribution."); process.exit(1); }
 
   // A comparison reads the analyses already written for its tickers (saved in the exports branch by earlier runs).
@@ -168,8 +172,9 @@ async function main() {
   }
   await page.evaluate((r) => (r.kind === "portfolio" ? window.__industryScorer.portfolio(r) : window.__industryScorer.analyzeOne(r)), req);
   let last = "";
+  // Checked every 3 seconds (it was 10), so a finished analysis is saved without waiting; a line is logged only when it changes.
   for (;;) {
-    await new Promise((r) => setTimeout(r, 10000));
+    await new Promise((r) => setTimeout(r, 3000));
     const st = await page.evaluate((o) => (o ? window.__industryScorer.oneStatus() : window.__industryScorer.portfolioStatus()), one);
     const line = `${st.label} · $${sampler.usage.usd.toFixed(2)}`; if (line !== last) { log(line); last = line; }
     if (!st.busy) { if (st.error) { console.error("The analysis failed: " + st.error); summary(`### ${one ? req.symbol : "Portfolio " + req.name}: failed\n\n> ${st.error}`); process.exit(1); } break; }
@@ -177,7 +182,7 @@ async function main() {
   }
   if (opened) log(`${opened} industry runs opened in full`);
   try { const dc = await page.evaluate(() => window.__industryScorer.cacheGet("indDigest")), n = Object.keys(dc?.runs || {}).length;
-    if (n > digestIn) { writeFileSync(join(outDir, "indDigest.json.gz"), gzipSync(Buffer.from(JSON.stringify(dc)), { level: 9 })); log(`${n} industry digests kept for later jobs (${n - digestIn} new)`); } } catch (e) { log(`couldn't keep the industry digests (${e.message})`); }
+    if (n && digestSig(dc) !== sigIn) { writeFileSync(join(outDir, "indDigest.json.gz"), gzipSync(Buffer.from(JSON.stringify(dc)), { level: 9 })); log(`${n} industry digests kept for later jobs (${Math.max(0, n - digestIn)} new, the rest rebuilt where their run changed)`); } } catch (e) { log(`couldn't keep the industry digests (${e.message})`); }
   const res = await page.evaluate((o) => (o ? window.__industryScorer.oneResult() : window.__industryScorer.portfolioResult()), one);
   if (!res) { console.error("No result came back."); process.exit(1); }
   res.job = { id: req.id, cost_usd: Math.round(sampler.usage.usd * 100) / 100, requests: sampler.usage.requests, mcp_calls: mcp.calls, minutes: Math.round((Date.now() - t0) / 60000), run: env.GITHUB_RUN_ID || null, industries };
