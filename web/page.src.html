@@ -7675,7 +7675,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     // A part is one call, or (the two biggest) two halves at once whose answers are merged before cleaning.
     const one = async (part) => {
       const jobs = FundAn.jobsOf(part, dz), live = {};
-      const outs = await Promise.all(jobs.map((job) => sampleJson(pfP(fd, FundAn.partPrompt(fd, dz, job, today())), { modelTier: "complex", signal: ctl.signal, cache: false,
+      const outs = await Promise.all(jobs.map((job) => sampleJson(pfP(fd, FundAn.partPrompt(fd, dz, job, today(), { mark: JOB ? CACHE_MARK : "" })), { modelTier: "complex", signal: ctl.signal, cache: false,
         onText: ({ text }) => { const v = RegBook.repairJson(text); if (v && typeof v === "object") { live[job] = v; fd.partial[part] = FundAn.cleanPart(part, FundAn.mergeHalves(jobs.map((j) => live[j])), dz.idx).w; show(); } } })));
       raw[part] = FundAn.cleanPart(part, FundAn.mergeHalves(outs), dz.idx); fd.partial[part] = raw[part].w; show(); return raw[part];
     };
