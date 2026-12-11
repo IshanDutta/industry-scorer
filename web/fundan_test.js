@@ -150,6 +150,15 @@ console.log("fundan ok (phases 3-4)");
   const pmo = A.partPrompt(fdm, dzm, "money", "2026-11-09"); assert(pmo.includes('"standouts"') && pmo.includes("MONEY AND OWNERS THROUGH") && !pmo.includes("## THE BIGGEST HOLDINGS"));
   const cm = A.cleanPart("money", { capital: { verdict: "Balanced", summary: "s [H1]" }, owners: { flow: "accumulating", summary: "o" }, standouts: [{ id: "H1", tone: "good", why: "w" }, { id: "Q9", why: "x" }] }, dzm.idx);
   assert(cm.w.capital.verdict === "balanced" && cm.w.owners.flow === "accumulating" && cm.w.standouts.length === 1, JSON.stringify(cm.w));
+  // on GitHub every part starts with the same base material (cached once, read by the rest); pairs share a second block
+  const MK = "<<M>>", pp = Object.fromEntries(["core", "markets", "calls", "context", "world_macro", "world_ind", "world_events", "exp_trade", "exp_rules", "money"].map((x) => [x, A.partPrompt(fdm, dzm, x, "2026-11-09", { mark: MK })]));
+  const first = (t) => t.split(MK)[0], two = (t) => t.split(MK).slice(0, 2).join(MK);
+  assert(Object.values(pp).every((t) => first(t) === first(pp.core)), "one shared base for every part");
+  assert(two(pp.core) === two(pp.markets) && two(pp.calls) === two(pp.context) && two(pp.world_macro) === two(pp.world_ind) && two(pp.exp_trade) === two(pp.exp_rules) && two(pp.core) !== two(pp.calls), "pairs share their second block");
+  assert(pp.world_events.split(MK).length === 2 && pp.money.split(MK).length === 2 && pp.core.split(MK).length === 3);
+  const words = (t) => t.split(MK).join("\n\n").replace(/\s+/g, " ");
+  assert.strictEqual(words(A.partPrompt(fdm, dzm, "core", "2026-11-09")), words(pp.core), "the mark is the only difference from the browser's prompt");
+  for (const [x, t] of Object.entries(pp)) for (const b of { core: ["hold", "val"], world_events: ["aff_world"], money: ["money"], exp_rules: ["hold", "aff_reg"] }[x] || []) assert(t.includes(dzm.blocks[b] || "@@") || !dzm.blocks[b], `${x} still reads ${b}`);
   console.log("fundan ok (halves)", Object.values(ph).map((x) => x.length).join(" "));
 }
 // plans never put more than 15% of a portfolio in one fund; the fit carries its comparison with the benchmark
