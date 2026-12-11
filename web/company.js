@@ -490,6 +490,9 @@ ${(L.debates || []).map((d) => `[${d.id}] ${d.question} BULL: ${d.bull} BEAR: ${
     watch: `"watch": ["..."]`, fit: `"fit": {"income": {"fit": "strong | good | weak | poor", "conviction": "high | medium | low", "why": "2-3 sentences for this investor, cited: what they get and what they give up", "watch": "the one or two numbers this investor should track", "what_changes": "what would raise or lower the fit"}, "conservative": {...}, "growth": {...}, "aggressive": {...}}`,
     street: `"street": {"stance": "agree | more bullish | more bearish", "summary": "2-3 sentences: where you land versus the Wall Street consensus (rating, target, estimates) and why, cited", "our_target": 0, "eps_view": {"fy1": "above | in line | below", "fy2": "above | in line | below", "why": "one or two sentences"}, "differences": [{"topic": "e.g. FY2027 EPS, margins, the multiple, a catalyst, a risk", "street": "what the consensus assumes", "ours": "what you assume", "why": "one or two sentences, cited"}]}`,
     confidence: `"confidence": "high | medium | low"`,
+    money: `"money": {"capital": {"verdict": "shareholder-friendly | balanced | weak", "summary": "3 sentences: where the cash has gone over the five years in MONEY AND OWNERS and whether it earned its keep (returns on capital, what buybacks were paid at, what the spending built)", "uses": [{"use": "buybacks | dividends | capex | acquisitions | debt | cash", "share": "its share of operating cash over the five years, from the table (e.g. 38%)", "read": "one sentence: was it a good use, and will it continue"}], "cash_quality": "1-2 sentences: does profit turn into cash (conversion, accruals, stock pay as a share of free cash)", "dilution": "one sentence: the share count over five years and what stock pay costs owners", "balance_sheet": "1-2 sentences: debt, cash and the room to keep paying out or investing"},
+   "owners": {"flow": "accumulating | steady | distributing", "summary": "2-3 sentences: who owns it and who is buying or selling (insiders, institutions, funds, Wall Street), and what that says", "insiders": "one sentence with the numbers: open-market buys and sales, by whom", "institutions": "one sentence with the numbers: the biggest holders and who added or cut", "street_trend": "one sentence: how ratings and targets have moved over the year", "signal": "one sentence: what the owners' behaviour says about the next 12 months"},
+   "governance": "1-2 sentences: management pay, the insiders' stake and any governance or ESG flag the data shows"}`,
     reads: readsField("core"), reads_more: readsField("context"), reads_calls: readsField("calls"),
     lens: `"macro": {"regime": "supportive | mixed | headwind (for this company)", "headline": "one sentence on the macro for this company", "horizons": {"1M": {"call": "supportive | mixed | headwind", "why": "1-2 sentences"}, "3M": {...}, "6M": {...}, "12M": {...}},
    "channels": {"demand": "1-2 sentences: how the macro reaches this company's demand, against the industry's channel", "cost": "...", "capital": "financing, rates and the multiple", "regulatory": "..."}, "flip": "what would flip the macro call for this company, with levels",
@@ -512,12 +515,29 @@ ${(L.debates || []).map((d) => `[${d.id}] ${d.question} BULL: ${d.bull} BEAR: ${
  "plans": {"income": {"size_pct": 0, "entry": "price or condition to buy", "stop": 0, "hedge": "how to hedge, if at all", "review": "when to revisit"}, "conservative": {...}, "growth": {...}, "aggressive": {...}},
  "change_mind": ["what would change this company's call, with a level or a date"]`,
   };
+  // Each lens field holds several top-level entries ("macro", "world", ...); split so a part can write some of them.
+  const LENS = {};
+  for (const k of ["lens", "lens_exp", "lens_core"]) for (const e of FIELDS[k].split(/,\n (?=")/)) { const m = /^"([a-z_]+)"/.exec(e.trim()); if (m) LENS[m[1]] = e.trim(); }
+  /**
+   * The write-up in nine parts written at the same time, each small enough to finish in about a minute. Parts that
+   * share a base read the same material (BASE), so the later ones read the first's cached prompt; only the fields differ.
+   * "money" (where the cash goes and who owns the stock) also gets its own table from code after the shared material.
+   * Each "L:" key is one lens entry.
+   */
   const PART = {
-    core: ["headline", "verdict", "thesis", "vs_industry", "valuation", "street", "moat", "management", "quality", "risks", "catalysts", "watch", "fit", "reads", "confidence"],
-    calls: ["scenarios", "lens_core", "reads_calls"],
-    context: ["drivers", "lens", "reads_more"],
-    exposures: ["lens_exp"],
+    core: ["headline", "verdict", "thesis", "vs_industry", "watch", "fit", "confidence"],
+    deep: ["valuation", "street", "moat", "management", "quality", "risks", "catalysts", "reads"],
+    calls: ["scenarios", "L:kpis", "L:chain", "L:cycle", "L:dimensions", "L:plans", "L:change_mind", "reads_calls"],
+    calendar: ["L:calendar"],
+    context: ["drivers", "L:segments", "L:ind_scenarios", "L:debates", "reads_more"],
+    macro: ["L:macro", "L:world"],
+    exposures: ["L:trade_overall", "L:trade", "L:regions"],
+    regulation: ["L:reg_overall", "L:regulation", "L:reg_items"],
+    money: ["money"],
   };
+  const BASE = { deep: "core", calendar: "calls", macro: "context", regulation: "exposures", money: "core" };
+  const baseOf = (part) => BASE[part] || part;
+  const PARTS = Object.keys(PART);
   /**
    * Each part gets only the industry material it writes from (the same material as before, minus what it doesn't use):
    * the industry's panel reads for its own panels, and the parts of the industry digest its fields draw on.
@@ -545,15 +565,26 @@ ${(L.debates || []).map((d) => `[${d.id}] ${d.question} BULL: ${d.bull} BEAR: ${
     let on = false; // a panel's text can run over several lines: continuation lines follow their panel
     return String(text || "").split("\n").filter((ln) => { const m = /^\[([a-z]+)\] /.exec(ln); if (m) on = keep.has(m[1]); return on; }).join("\n");
   }
+  const PART_INTRO = {
+    core: "the verdict, the thesis, how it compares with its industry, what to watch and who it suits",
+    deep: "valuation, Wall Street, the moat, management, quality, the risks and catalysts, and the read for each of your panels (THE INDUSTRY'S READ, PANEL BY PANEL)",
+    calls: "the 12-month scenarios, plus the KPI, chain, cycle, dimension and plan rows for THE INDUSTRY REPORT'S ROWS, and the read for each of your panels",
+    calendar: "the dated calendar: one row for EVERY calendar ID in THE INDUSTRY REPORT'S ROWS",
+    context: "the industry drivers, the segments, the industry's scenarios and debates for THE INDUSTRY REPORT'S ROWS, and the read for each of your panels",
+    macro: "the macro (its regime, the channels and EVERY indicator ID) and EVERY world-event ID in THE INDUSTRY REPORT'S ROWS",
+    exposures: "trade: the overall read and EVERY trade country and region ID in the industry's trade map",
+    regulation: "regulation: the overall read and EVERY rule and policy, litigation or deal ID in the industry's rule books",
+    money: "money and owners: where the cash has gone and whether it earned its keep, the quality of the cash, dilution and the balance sheet, who owns the stock and who is buying or selling, and governance, from MONEY AND OWNERS below and the company data above",
+  };
   function schemaFor(part) {
     const keys = PART[part] || Object.keys(FIELDS).filter((k) => !["lens", "lens_core", "lens_exp", "reads", "reads_more", "reads_calls"].includes(k));
-    const intro = part === "core" ? "This is part one of a four-part write-up; colleagues write the scenarios and the 1M-12M calls, and go through the industry report row by row, at the same time. Write ONLY the fields below: the verdict, the thesis, the street view, fit and the panel reads.\n"
-      : part === "calls" ? "This is part two of a four-part write-up: the 12-month scenarios, plus the KPI, chain, calendar, plan and dimension rows for your half of THE INDUSTRY REPORT'S ROWS (a colleague makes the 1M-12M calls at the same time). Write ONLY the fields below.\n"
-      : part === "exposures" ? "This is part four of a four-part write-up: trade and regulation. Colleagues write the verdict, thesis, calls and the rest of the rows at the same time. Write ONLY the fields below: take the industry's trade and regulation reports row by row (THE INDUSTRY'S TRADE AND REGULATION REPORTS) and say what each means for this company specifically, with sizes, more or less than for the industry and why, using its regions, segments, plants, customers, filings and numbers.\n"
-      : part === "context" ? "This is part three of a four-part write-up; colleagues write the verdict, thesis, scenarios, 1M-12M calls, risks and catalysts at the same time. Write ONLY the fields below: take the industry report's rows (THE INDUSTRY REPORT'S ROWS) one by one and say what each means for this company specifically, more or less than for the industry and why, using its business mix, regions and numbers.\n" : "";
-    const sizes = part === "exposures" ? "\nSizes: one entry for EVERY trade country, region, rule and policy/litigation/deal ID listed; 2-6 timeline steps; keep each why to one or two sentences and give sizes where the data allows (say estimate)." : part === "core" ? "\nSizes: 4-7 risks, 3-6 catalysts, 3-5 watch items, 3-5 street differences; our_target is your probability-weighted 12-month price; a read for EVERY panel in reads, each set against THE INDUSTRY'S READ, PANEL BY PANEL."
-      : part === "calls" ? "\nSizes: one entry for EVERY KPI, chain partner and calendar ID listed (one sentence each); plans use the price levels given (stops are prices); 3-5 change_mind triggers; a read for EVERY panel in reads_calls." : part === "context" ? "\nSizes: 5-8 drivers; one entry for EVERY macro indicator, world situation (deep dives and tracked ones) and product line ID listed (keep each why to one or two sentences); a read for EVERY panel in reads_more, each set against THE INDUSTRY'S READ, PANEL BY PANEL." : "\nSizes: 5-8 drivers, 2-6 entries in each exposure list (empty if none), 4-7 risks, 3-6 catalysts, 3-5 watch items.";
-    return `${intro}Reply with ONLY this JSON:\n{${keys.map((k) => FIELDS[k]).join(",\n ")}}${sizes}`;
+    const intro = PART[part] ? `This is one of ${PARTS.length} parts of the write-up, written at the same time by colleagues with the same material (the others write the rest). Write ONLY the fields below: ${PART_INTRO[part]}. ` : "";
+    const bp = baseOf(part);
+    const sizes = bp === "exposures" ? "\nSizes: one entry for EVERY ID listed for your fields; 2-6 timeline steps; keep each why to one or two sentences and give sizes where the data allows (say estimate)."
+      : bp === "calls" ? "\nSizes: one entry for EVERY ID listed for your fields (one sentence each); plans use the price levels given (stops are prices); 3-5 change_mind triggers; a read for EVERY panel in reads_calls."
+      : bp === "context" ? "\nSizes: one entry for EVERY ID listed for your fields; drivers 4-6; keep each why to one or two sentences."
+      : "";
+    return `${intro}Reply with ONLY this JSON:\n{${keys.map((k) => (k.startsWith("L:") ? LENS[k.slice(2)] : FIELDS[k])).join(",\n ")}}${sizes}`;
   }
   /** The company's own data, as the write-up and the outlook show it. */
   function companyBlock(ctx) {
@@ -578,7 +609,8 @@ Closest peers in the industry: ${(ctx.closest || []).map((c) => `${c.symbol} (${
    *       geo (geoMap), seg (segMap), segments: {product, geo}, quarters, mentions (with A-IDs), news (with N/P-IDs), transcript ({id, text}),
    *       risk: {beta, alpha, vol}, industryDigest: {lead, kpi, macro, world, trade, regverdict, books}}
    */
-  function thesisPrompt(ctx, part = null) {
+  function thesisPrompt(ctx, part0 = null, { mark = "" } = {}) {
+    const part = part0 ? baseOf(part0) : null; // the material: the same for two parts that share a base
     const J = (x) => JSON.stringify(x);
     const pc = (x, d = 1) => (isNum(x) ? `${(x * 100).toFixed(d)}%` : "n/a"), fx = (x, d = 1) => (isNum(x) ? x.toFixed(d) : "n/a");
     const D = ctx.industryDigest || {};
@@ -613,7 +645,7 @@ ${Calls.rules(ctx.sym)}
 - Street: compare your view with the sell-side consensus given above (ratings, average target and range, how targets moved, FY estimates, recent rating changes). Agree only if your scenarios land near the consensus target and your EPS view matches; otherwise say where you differ (estimates, margins, the multiple, catalysts, risks) and why.
 - "expected_move" is the LIKELY range: the middle half of outcomes, centered on your expected return for the window. Its half-width should be about two-thirds of the stock's one-sigma move for that window, never more${ctx.sigmas ? ` (one-sigma moves from ${ctx.sym}'s own volatility: ${Object.entries(ctx.sigmas).map(([h, v]) => `${h} ±${v}%`).join(", ")})` : ""}. A narrow, well-reasoned range is the point; don't widen it to cover every outcome.
 
-${schemaFor(part)}`;
+${mark}${part0 === "money" && ctx.money ? `MONEY AND OWNERS (code; numbers need no citation)\n${ctx.money}\n\n` : ""}${schemaFor(part0)}`;
   }
 
   /** Keep only citations that exist; cut lengths; normalize enums. */
@@ -654,7 +686,7 @@ ${schemaFor(part)}`;
       catalysts: arr(raw.catalysts, 8).map((x) => ({ date: String(x?.date || "").slice(0, 10), event: txt(x?.event, 200), why: txt(x?.why, 300) })).filter((x) => x.event),
       watch: arr(raw.watch, 6).map((x) => txt(x, 200)).filter(Boolean),
       fit: Object.fromEntries(["income", "conservative", "growth", "aggressive"].map((k) => [k, fit(raw.fit?.[k])]).filter(([, v]) => v?.fit)), street,
-      confidence: en(raw.confidence, ["high", "medium", "low"], ""),
+      confidence: en(raw.confidence, ["high", "medium", "low"], ""), money: cleanMoney(raw.money, txt, en, arr),
       reads: Object.fromEntries([...Object.keys(READS.core), ...Object.keys(READS.calls), ...Object.keys(READS.context)].map((k) => [k, txt((raw.reads || {})[k] ?? (raw.reads_calls || {})[k] ?? (raw.reads_more || {})[k], 900)]).filter(([, v]) => v)),
     };
   }
@@ -706,7 +738,64 @@ ${schemaFor(part)}`;
     return { issues, scenarios: rows, expected_return: exp, upside: up, downside: down };
   }
 
-  const Company = { METRICS, pctRank, peerTable, closestPeers, nameCore, mentions, geoMap, segMap, quality, impliedGrowth, lean, thesisPrompt, companyBlock, cleanThesis, checks, fitRanges, holdCalls, SECTION, PART, PANELS_FOR, DIG_FOR, panelsFor, lensInputs, lensBlock, cleanLens, READS, SECS, calendarYear };
+  /** The money desk's answer, cleaned like the rest of the write-up (null when it didn't write one). */
+  function cleanMoney(m, txt, en, arr) {
+    if (!m || typeof m !== "object") return null;
+    const c = m.capital || {}, o = m.owners || {};
+    const out = { capital: { verdict: en(c.verdict, ["shareholder-friendly", "balanced", "weak"], ""), summary: txt(c.summary, 1200),
+        uses: arr(c.uses, 6).map((u) => ({ use: en(u?.use, ["buybacks", "dividends", "capex", "acquisitions", "debt", "cash"], ""), share: txt(u?.share, 40), read: txt(u?.read, 500) })).filter((u) => u.use && u.read),
+        cash_quality: txt(c.cash_quality, 700), dilution: txt(c.dilution, 500), balance_sheet: txt(c.balance_sheet, 700) },
+      owners: { flow: en(o.flow, ["accumulating", "steady", "distributing"], ""), summary: txt(o.summary, 1000), insiders: txt(o.insiders, 500), institutions: txt(o.institutions, 500), street_trend: txt(o.street_trend, 500), signal: txt(o.signal, 500) },
+      governance: txt(m.governance, 700) };
+    return out.capital.summary || out.owners.summary ? out : null;
+  }
+  /**
+   * The money desk's own table (code), from the company data the page loads (co.data): five years of cash flow and
+   * where it went, the share count, debt, insiders' open-market trades, the biggest holders, Wall Street's ratings over
+   * the year, management pay and the ESG risk rating. Also returns the five-year totals the page draws.
+   */
+  function moneyFacts(d, today) {
+    if (!d) return null;
+    const A = d.stmts?.annual || {}, num = (x) => (x === null || x === undefined || x === "" ? NaN : Number(x));
+    const byYear = (rows) => Object.fromEntries((rows || []).filter((r) => r?.date).map((r) => [String(r.fiscalYear || String(r.date).slice(0, 4)), r]));
+    const I = byYear(A.inc), B = byYear(A.bs), C = byYear(A.cf);
+    const years = Object.keys(C).sort().slice(-5);
+    if (!years.length) return null;
+    const rows = years.map((y) => { const c = C[y] || {}, i = I[y] || {}, b = B[y] || {};
+      const ni = num(i.netIncome), eps = num(i.epsDiluted);
+      return { year: y, ocf: num(c.operatingCashFlow), capex: Math.abs(num(c.capitalExpenditure)), fcf: num(c.freeCashFlow), sbc: num(c.stockBasedCompensation),
+        div: Math.abs(num(c.dividendsPaid ?? c.commonDividendsPaid ?? c.netDividendsPaid)), buyback: Math.abs(num(c.commonStockRepurchased)), ni,
+        shares: isNum(ni) && isNum(eps) && Math.abs(eps) > 0.01 ? ni / eps : NaN, net_debt: num(b.netDebt), cash: num(b.cashAndCashEquivalents), debt: num(b.totalDebt), equity: num(b.totalStockholdersEquity) }; });
+    const sum = (k) => rows.reduce((a, r) => a + (isNum(r[k]) ? r[k] : 0), 0);
+    const tot = { ocf: sum("ocf"), capex: sum("capex"), div: sum("div"), buyback: sum("buyback"), sbc: sum("sbc"), fcf: sum("fcf"), ni: sum("ni") };
+    const f = rows[0], l = rows[rows.length - 1];
+    const debtChg = isNum(f.debt) && isNum(l.debt) ? l.debt - f.debt : NaN, cashChg = isNum(f.cash) && isNum(l.cash) ? l.cash - f.cash : NaN;
+    const other = tot.ocf - tot.capex - tot.div - tot.buyback; // acquisitions, debt and cash moves together
+    const share = (x) => (tot.ocf > 0 && isNum(x) ? x / tot.ocf : NaN);
+    const uses = [["capex", tot.capex], ["dividends", tot.div], ["buybacks", tot.buyback], ["the rest (acquisitions, debt, cash)", other]].map(([k, v]) => ({ k, v, share: share(v) }));
+    const sharesChg = isNum(f.shares) && isNum(l.shares) && f.shares > 0 ? l.shares / f.shares - 1 : NaN;
+    const cut = (days) => { const t = new Date((today || new Date().toISOString().slice(0, 10)) + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() - days); return t.toISOString().slice(0, 10); };
+    const ins = (d.own?.insiders || []).filter((x) => x.date >= cut(365)), val = (xs) => xs.reduce((a, x) => a + (num(x.shares) * num(x.price) || 0), 0);
+    const buys = ins.filter((x) => /^P/.test(x.type || "")), sells = ins.filter((x) => /^S/.test(x.type || ""));
+    const who = (xs) => [...new Set(xs.map((x) => `${x.name}${x.title ? ` (${String(x.title).slice(0, 40)})` : ""}`))].slice(0, 4).join("; ");
+    const rh = (d.rhist || []).filter((r) => r?.date).sort((a, b) => (a.date < b.date ? -1 : 1)), rmix = (r) => { const b = (num(r.sb) || 0) + (num(r.b) || 0), h = num(r.h) || 0, s = (num(r.s) || 0) + (num(r.ss) || 0); return `${b} buy / ${h} hold / ${s} sell`; };
+    const M = (x) => (!isNum(x) ? "n/a" : Math.abs(x) >= 1e6 || x === 0 ? `${(x / 1e6).toFixed(0)}M` : `${(x / 1e3).toFixed(0)}K`), P = (x, k = 0) => (isNum(x) ? `${(x * 100).toFixed(k)}%` : "n/a");
+    const own = d.own || {}, pos = own.pos, ev = own.eod;
+    const lines = [
+      `Five years of cash ($, fiscal years ${years[0]}-${years[years.length - 1]}): ${rows.map((r) => `${r.year}: operating cash ${M(r.ocf)}, capex ${M(r.capex)}, free cash ${M(r.fcf)}, stock pay ${M(r.sbc)}, dividends ${M(r.div)}, buybacks ${M(r.buyback)}, net income ${M(r.ni)}, net debt ${M(r.net_debt)}, diluted shares ${isNum(r.shares) ? (r.shares / 1e6).toFixed(0) + "M" : "n/a"}`).join(" | ")}`,
+      `Where operating cash went over the five years (total ${M(tot.ocf)}): ${uses.map((u) => `${u.k} ${M(u.v)} (${P(u.share)})`).join(", ")}. Free cash ${M(tot.fcf)} against net income ${M(tot.ni)} (conversion ${tot.ni > 0 ? (tot.fcf / tot.ni).toFixed(2) + "x" : "n/a"}); stock pay ${P(tot.fcf > 0 ? tot.sbc / tot.fcf : NaN)} of free cash. Debt ${isNum(debtChg) ? (debtChg >= 0 ? "up " : "down ") + M(Math.abs(debtChg)) : "n/a"}, cash ${isNum(cashChg) ? (cashChg >= 0 ? "up " : "down ") + M(Math.abs(cashChg)) : "n/a"} over the period. Diluted share count ${isNum(sharesChg) ? (sharesChg >= 0 ? "+" : "") + P(sharesChg, 1) : "n/a"} over the period.`,
+      `Insiders' open-market trades (Form 4, last 12 months): ${buys.length} buy${buys.length === 1 ? "" : "s"} worth ${M(val(buys))}${buys.length ? ` (${who(buys)})` : ""}; ${sells.length} sale${sells.length === 1 ? "" : "s"} worth ${M(val(sells))}${sells.length ? ` (${who(sells)})` : ""}. Insiders own ${ev && isNum(num(ev.insiders)) ? num(ev.insiders).toFixed(1) + "%" : "n/a"}.`,
+      `Institutions: ${ev && isNum(num(ev.inst)) ? num(ev.inst).toFixed(0) + "% of shares (all markets)" : "n/a"}${pos ? `; US 13F (Q${own.q?.quarter} ${own.q?.year}): ${pos.investorsHolding ?? "n/a"} holders (${isNum(num(pos.investorsHoldingChange)) ? (num(pos.investorsHoldingChange) >= 0 ? "+" : "") + num(pos.investorsHoldingChange) : "n/a"} on the quarter), ${isNum(num(pos.ownershipPercent)) ? num(pos.ownershipPercent).toFixed(1) + "%" : "n/a"} of shares${isNum(num(pos.newPositions)) ? `, ${pos.newPositions} new positions and ${pos.closedPositions ?? "n/a"} closed` : ""}` : ""}.`,
+      (own.holders || []).length ? `Biggest 13F holders (change in shares on the quarter): ${own.holders.slice(0, 10).map((h) => `${h.name} ${isNum(num(h.ownership)) ? num(h.ownership).toFixed(1) + "%" : ""}${isNum(num(h.chg)) ? ` (${num(h.chg) >= 0 ? "+" : ""}${num(h.chg).toFixed(0)}%)` : ""}${h.isNew ? " new" : ""}`).join("; ")}.` : "",
+      (ev?.funds || []).length ? `Biggest fund holders: ${ev.funds.slice(0, 6).map((h) => `${h.name}${isNum(num(h.pct)) ? ` ${num(h.pct).toFixed(2)}%` : ""}${isNum(num(h.chg)) ? ` (${num(h.chg) >= 0 ? "+" : ""}${num(h.chg).toFixed(0)}%)` : ""}`).join("; ")}.` : "",
+      rh.length >= 2 ? `Wall Street's ratings: ${rh[0].date} ${rmix(rh[0])} → ${rh[rh.length - 1].date} ${rmix(rh[rh.length - 1])}.` : "",
+      d.ptrend ? `Average analyst target: last month ${isNum(d.ptrend.m) ? d.ptrend.m.toFixed(2) : "n/a"}, last quarter ${isNum(d.ptrend.q) ? d.ptrend.q.toFixed(2) : "n/a"}, last year ${isNum(d.ptrend.y) ? d.ptrend.y.toFixed(2) : "n/a"}.` : "",
+      (d.execs || []).length ? `Management pay: ${d.execs.filter((x) => isNum(num(x.pay))).slice(0, 5).map((x) => `${x.name} (${String(x.title || "").slice(0, 50)}) ${M(num(x.pay))}`).join("; ") || "n/a"}.` : "",
+      own.esgRating ? `ESG risk rating: ${own.esgRating.rating || "n/a"}${own.esgRating.rank ? `, ranked ${own.esgRating.rank} in ${own.esgRating.industry || "its industry"}` : ""} (${own.esgRating.year || ""}).` : "",
+    ].filter(Boolean);
+    return { text: lines.join("\n"), rows, tot, uses, sharesChg, insiders: { buys: buys.length, sells: sells.length, bought: val(buys), sold: val(sells) } };
+  }
+  const Company = { moneyFacts, cleanMoney, METRICS, pctRank, peerTable, closestPeers, nameCore, mentions, geoMap, segMap, quality, impliedGrowth, lean, thesisPrompt, companyBlock, cleanThesis, checks, fitRanges, holdCalls, SECTION, PART, PARTS, LENS, baseOf, PANELS_FOR, DIG_FOR, panelsFor, lensInputs, lensBlock, cleanLens, READS, SECS, calendarYear };
   if (typeof module !== "undefined" && module.exports) module.exports = Company;
   else root.Company = Company;
 })(typeof window !== "undefined" ? window : globalThis);

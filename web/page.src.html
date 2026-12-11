@@ -357,6 +357,10 @@ a.cite { cursor: pointer; } a.cite:hover { text-decoration: underline; }
 .pf-mini { font: 700 11px var(--mono); padding: 1px 6px; border-radius: 6px; }
 .pf-mini.gA, .pf-sub.gA b { color: var(--gA); background: var(--gA-bg); } .pf-mini.gB, .pf-sub.gB b { color: var(--gB); background: var(--gB-bg); } .pf-mini.gC, .pf-sub.gC b { color: var(--gC); background: var(--gC-bg); }
 .pf-mini.gD, .pf-sub.gD b { color: var(--gD); background: var(--gD-bg); } .pf-mini.gF, .pf-sub.gF b { color: var(--gF); background: var(--gF-bg); }
+.mbar { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; margin: 10px 0 6px; }
+.mbar span { min-width: 3px; }
+.mlegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; }
+.mlegend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
 .grade-ring { --c: var(--gC); width: var(--sz); height: var(--sz); border-radius: 50%; flex: none; display: grid; place-items: center;
   background: radial-gradient(closest-side, var(--surface) 78%, transparent 80% 100%), conic-gradient(var(--c) calc(var(--p) * 1%), color-mix(in srgb, var(--c) 15%, var(--line)) 0); }
 .grade-ring b { font: 800 calc(var(--sz) * 0.36) var(--display); font-stretch: 85%; color: var(--c); }
@@ -7223,7 +7227,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return { today: today(), sym: co.sym, name: co.name, industry: run.name, inTop50: !!run.industry.constituents.find((c) => c.symbol === co.sym), rank: co.row?.rank, px: co.px, profile: f.profile, row: co.row,
       peers: co.peers, closest: co.closest, quality: co.quality, implied: co.implied, estimates: f.estimates, consensus: f.consensus, insider: f.insider, geo: co.geo, seg: co.seg, segments: f.segments,
       quarters: f.c?.q, mentions: co.mentions, news: co.news, transcript: co.transcript, risk: { beta: co.g1?.beta ?? co.risk?.beta ?? co.row?.beta, alpha: co.g1?.alpha ?? co.risk?.alpha, vol: co.g1?.vol ?? co.risk?.vol_1y ?? co.row?.vol_1y },
-      facts: coFactsText(co), industryDigest: coDigest(run), lens: co.lensIn, sigmas: coSigmas(co), ptrend: f.ptrend, indPanels: coIndPanels(co), windows: coWindowsText(co),
+      facts: coFactsText(co), money: (() => { try { return Company.moneyFacts(co.data, today())?.text || ""; } catch { return ""; } })(), industryDigest: coDigest(run), lens: co.lensIn, sigmas: coSigmas(co), ptrend: f.ptrend, indPanels: coIndPanels(co), windows: coWindowsText(co),
       times: co.times ? Regimes.companyText(co.sym, co.times) + (run.reports.history?.read ? `\nThe industry historian's read of these episodes: ${run.reports.history.read}` : "") : "" };
   }
   async function writeThesis(co) {
@@ -7234,27 +7238,30 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     // The company's 1M-12M calls start now, alongside the write-up (they don't need it).
     const callsP = coLean(co, { signal: ctl.signal });
     const ctx = coCtx(co);
-    const raw = { core: null, calls: null, context: null, exposures: null }; let last = 0;
-    const merged = (a, c, b, x) => { const t = Company.cleanThesis({ ...(b || {}), ...(a || {}), ...(c || {}) }, co.idx); t.lens = Company.cleanLens({ ...(a || {}), ...(b || {}), ...(c || {}), ...(x || {}) }, co.lensIn, co.idx); return t; };
-    const show = () => { if (S.co !== co || Date.now() - last < 600) return; last = Date.now(); co.partial = merged(raw.core, raw.calls, raw.context, raw.exposures); renderCoWriting(); };
+    // Eight parts at the same time (Company.PARTS), each about a minute; parts sharing material read it from the cache.
+    const raw = Object.fromEntries(Company.PARTS.map((p) => [p, null])); let last = 0;
+    const merged = (R) => { const all = Object.assign({}, ...Company.PARTS.map((p) => R[p] || {})); const t = Company.cleanThesis(all, co.idx); t.lens = Company.cleanLens(all, co.lensIn, co.idx); return t; };
+    const show = () => { if (S.co !== co || Date.now() - last < 600) return; last = Date.now(); co.partial = merged(raw); renderCoWriting(); };
     const half = async (part) => {
-      const prompt = Company.thesisPrompt(ctx, part);
+      const prompt = Company.thesisPrompt(ctx, part, { mark: JOB ? CACHE_MARK : "" });
       const b = new TextEncoder().encode(prompt), fitP = b.length <= 260000 ? prompt : new TextDecoder().decode(b.slice(0, 258000)) + "\n\n(Data cut to fit; reply with the JSON as instructed.)";
       const out = await sampleJson(fitP, { modelTier: "complex", signal: ctl.signal, cache: false, onText: ({ text }) => { const v = RegBook.repairJson(text); if (v && typeof v === "object") { raw[part] = v; show(); } } });
       raw[part] = out; show(); return out;
     };
     try {
-      const [a, c, b, x] = await Promise.allSettled([half("core"), half("calls"), half("context"), half("exposures")]);
-      if (a.status === "rejected" && c.status === "rejected") throw a.reason;
-      const val = (r, k) => (r.status === "fulfilled" ? r.value : raw[k]);
-      const thesis = merged(val(a, "core"), val(c, "calls"), val(b, "context"), val(x, "exposures"));
+      const res = await Promise.allSettled(Company.PARTS.map((p) => half(p))), R = {};
+      Company.PARTS.forEach((p, i) => { R[p] = res[i].status === "fulfilled" ? res[i].value : raw[p]; });
+      if (res[0].status === "rejected" && res[1].status === "rejected") throw res[0].reason;
+      const thesis = merged(R);
       thesis.windows = coWindows(co); thesis.times = co.times ? jsonSafe(co.times) : null;
       if (!thesis?.headline && !thesis?.thesis) throw { code: "empty_completion" };
       const basisPE = isNum(num(co.row?.fwd_pe)) && co.row.fwd_pe > 0 ? co.row.fwd_pe : num(co.row?.pe);
       const checks = Company.checks(thesis, co.px, basisPE);
       // Our 12-month target is the scenarios' probability-weighted price, so the street comparison and the calls agree.
       if (thesis.street && isNum(num(checks.expected_return)) && co.px > 0) thesis.street.our_target = Math.round(co.px * (1 + checks.expected_return) * 100) / 100;
-      const failed = [[a, "verdict and thesis"], [c, "scenarios and the KPI, chain and calendar rows"], [b, "row-by-row read of the industry report"], [x, "trade and regulation read"]].filter(([r]) => r.status === "rejected");
+      const PART_LABEL = { money: "money and owners", core: "verdict and thesis", deep: "valuation, Street, moat, risks and catalysts", calls: "scenarios and the KPI, chain and plan rows", calendar: "calendar rows",
+        context: "drivers, segments and debates", macro: "macro and world read", exposures: "trade read", regulation: "regulation read" };
+      const failed = Company.PARTS.map((p, i) => [res[i], PART_LABEL[p] || p]).filter(([r]) => r.status === "rejected");
       const rec = jsonSafe({ sym: co.sym, name: co.name, industry: run.name, industry_run_at: run.saved_at, ind_snap: indSnap(co), at: new Date().toISOString(), px: co.px, pe_basis: basisPE, thesis, checks, idx: co.idx,
         secs: Math.round((Date.now() - co.writeStart) / 1000), partial: failed.length ? failed.map(([, l]) => l).join(", ") : null });
       await idbPut("co:" + co.sym, rec).catch(() => {});
@@ -7451,7 +7458,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       const sl = bySlugName.get(lc(name));
       if (sl) {
         const r = ci.runs[sl], c = cache.runs[sl];
-        if (c && c.saved_at === r.saved_at && c.dg?.v === 9) { out[lc(name)] = c.dg; continue; }
+        if (c && c.saved_at === r.saved_at && c.dg?.v === 10) { out[lc(name)] = c.dg; continue; }
         if (++opened % 5 === 1) onStep(`Reading your saved industry runs (${opened} so far)`);
         const rec = await runGet(sl).catch(() => null); if (!rec?.industry?.summary) continue;
         const sec = rec.industry.sector; if (sec && !(sec in secRows)) secRows[sec] = (S.sectorRec[sec] || (await secGet(sec).catch(() => null)))?.rows || null;
@@ -7665,13 +7672,16 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const ctl = new AbortController(); fd.ctl = ctl; fd.writing = true; fd.fullErr = null; fd.partial = {}; fd.writeStart = Date.now(); renderFund();
     fundCard(fd); const dz = FundAn.dossier(fd, today()), raw = {}; let last = 0;
     const show = () => { if (S.fund !== fd || Date.now() - last < 800) return; last = Date.now(); renderFund(); };
+    // A part is one call, or (the two biggest) two halves at once whose answers are merged before cleaning.
     const one = async (part) => {
-      const out = await sampleJson(pfP(fd, FundAn.partPrompt(fd, dz, part, today())), { modelTier: "complex", signal: ctl.signal, cache: false,
-        onText: ({ text }) => { const v = RegBook.repairJson(text); if (v && typeof v === "object") { fd.partial[part] = FundAn.cleanPart(part, v, dz.idx).w; show(); } } });
-      raw[part] = FundAn.cleanPart(part, out, dz.idx); fd.partial[part] = raw[part].w; show(); return raw[part];
+      const jobs = FundAn.jobsOf(part, dz), live = {};
+      const outs = await Promise.all(jobs.map((job) => sampleJson(pfP(fd, FundAn.partPrompt(fd, dz, job, today())), { modelTier: "complex", signal: ctl.signal, cache: false,
+        onText: ({ text }) => { const v = RegBook.repairJson(text); if (v && typeof v === "object") { live[job] = v; fd.partial[part] = FundAn.cleanPart(part, FundAn.mergeHalves(jobs.map((j) => live[j])), dz.idx).w; show(); } } })));
+      raw[part] = FundAn.cleanPart(part, FundAn.mergeHalves(outs), dz.idx); fd.partial[part] = raw[part].w; show(); return raw[part];
     };
     try {
-      const parts = FundAn.PARTS, res = await Promise.allSettled(parts.map(one));
+      // The money-and-owners part needs its holdings' figures (industry digests from v10 on); without them it waits.
+      const parts = FundAn.PARTS.filter((p) => p !== "money" || dz.blocks.money), res = await Promise.allSettled(parts.map(one));
       if (res.every((r) => r.status === "rejected")) throw res[0].reason;
       const P0 = Object.fromEntries(parts.map((p, i) => [p, res[i].status === "fulfilled" ? res[i].value.w : rec?.parts?.[p] || null]));
       const failed = parts.filter((p, i) => res[i].status === "rejected");
@@ -7955,6 +7965,26 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   /** The analysis being shown: the one being written (as it streams in), else the saved one. */
   function fundA(fd) { const r = fd.full; const p = fd.writing ? { ...(r?.parts || {}), ...Object.fromEntries(Object.entries(fd.partial || {}).filter(([, v]) => v)) } : r?.parts || {}; return { P: p, idx: fd.writing ? FundAn.dossier(fd, today()).idx : r?.idx || {} }; }
   /** A panel's written read, under its heading. */
+  /** Money & owners through the fund's biggest holdings: code's weighted figures, then the analyst's read (P.money). */
+  function fundMoneySec(fd, m, idx) {
+    let mf = null; try { mf = FundAn.moneyFacts(fd); } catch { mf = null; }
+    if (!mf && !m) return "";
+    const a = mf?.agg || {}, VC = { "shareholder-friendly": "pos", balanced: "neu", weak: "neg", accumulating: "pos", steady: "neu", distributing: "neg" };
+    const pill = (v) => (v ? `<span class="pill ${VC[v] || "neu"}">${esc(v)}</span>` : "");
+    const sgn = (x, d = 1) => (isNum(x) ? `${x > 0 ? "+" : ""}${(x * 100).toFixed(d)}%` : "n/a");
+    const tiles = mf ? `<div class="kpis">${[kpi("Shareholder yield", pct(a.yield?.v, false, 2), `dividends ${pct(a.div?.v, false, 1)}, net buybacks ${sgn(a.buyback?.v)}`),
+      kpi("Free-cash margin", pct(a.fcf?.v, false, 0), `stock pay ${pct(a.sbc?.v, false, 1)} of revenue`), kpi("Net debt / EBITDA", isNum(a.nd?.v) ? a.nd.v.toFixed(1) + "x" : "n/a", `${pct(a.stretched?.v, false, 0)} of the fund above 3x`),
+      kpi("Insiders buying", pct(a.buying?.v, false, 0), `of the fund; heavy selling in ${pct(a.heavy_selling?.v, false, 0)}`, a.buying?.v > a.heavy_selling?.v ? "up" : a.buying?.v < a.heavy_selling?.v ? "down" : ""),
+      kpi("Institutions", isNum(a.oc?.v) ? `${a.oc.v > 0 ? "+" : ""}${a.oc.v.toFixed(2)}pp` : "n/a", "change in their stake last quarter", a.oc?.v > 0 ? "up" : a.oc?.v < 0 ? "down" : ""),
+      kpi("EPS revisions", sgn(a.rv?.v), `over 90 days; short interest ${pct(a.sp?.v, false, 1)}`, a.rv?.v > 0 ? "up" : a.rv?.v < 0 ? "down" : "")].join("")}</div>
+      <div class="small muted">Code: the biggest holdings' own figures from their industry runs, weighted by the fund; the holdings with figures make up ${pct(mf.cover, false, 0)} of it.</div>` : "";
+    const c = m?.capital || {}, o = m?.owners || {};
+    const reads = m ? `<div class="two"><div class="box"><div class="dim-head"><b>Where its companies' cash goes</b>${pill(c.verdict)}</div>${c.summary ? `<p class="small">${fundCites(c.summary, idx)}</p>` : ""}<ul class="dlist small">${c.cash_quality ? `<li><b>Cash quality:</b> ${fundCites(c.cash_quality, idx)}</li>` : ""}${c.balance_sheet ? `<li><b>Balance sheets:</b> ${fundCites(c.balance_sheet, idx)}</li>` : ""}</ul></div>
+      <div class="box"><div class="dim-head"><b>Who's trading its companies</b>${pill(o.flow)}</div>${o.summary ? `<p class="small">${fundCites(o.summary, idx)}</p>` : ""}${o.signal ? `<p class="small"><b>What it says:</b> ${fundCites(o.signal, idx)}</p>` : ""}</div></div>
+      ${(m.standouts || []).length ? `<h3>Holdings that stand out</h3><ul class="dlist small">${m.standouts.map((x) => `<li><b class="tick">${esc(String(idx?.[x.id] || x.id).split(" ")[0])}</b> ${x.tone ? `<span class="pill ${x.tone === "good" ? "pos" : "neg"}">${x.tone === "good" ? "strength" : "concern"}</span> ` : ""}${fundCites(x.why, idx)}</li>`).join("")}</ul>` : ""}`
+      : `<div class="small muted">${fd.writing ? "Our read is being written." : "Our read on these comes with the next analysis (Rewrite)."}</div>`;
+    return sec("fund-money", "Money & owners", "what the fund's companies do with their cash, and who is buying or selling them", `${tiles}${reads}`);
+  }
   function fundReadBox(text, idx, label = "Our read") { return text ? `<div class="coread"><span class="eyebrow">${label}</span><p>${fundCites(text, idx)}</p></div>` : ""; }
   /**
    * A panel's read, as the company page shows it: ours on top, then what the fund's biggest industries' own reports say
@@ -7980,7 +8010,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       { label: "Performance", items: [["fund-perf", "Returns & times like this"]] },
       { label: "Our analysis", items: [["fund-lean", "Where it's going, and why"], ["fund-thesis", "Analysis"], ["fund-fit", "Scores & fit"], ["fund-plan", "Trade plan"], ["fund-fresh", "What's changed"]] },
       { label: "Risk & patterns", items: [["fund-risk", "Risk"], ["fund-stress", "Stress & boom tests"], ["fund-tech", "Timeframe patterns"]] },
-      { label: "What it holds", items: [["fund-hold", "Holdings"], ["fund-ind", "Industries"], ["fund-active", "Against the benchmark"], ["fund-cov", "Coverage"], ["fund-peers", "Peer funds"]] },
+      { label: "What it holds", items: [["fund-hold", "Holdings"], ["fund-ind", "Industries"], ["fund-active", "Against the benchmark"], ["fund-cov", "Coverage"], ["fund-peers", "Peer funds"], ["fund-money", "Money & owners"]] },
       { label: "Wall Street & news", items: [["fund-street", "Wall Street"], ["fund-news", "News & sentiment"], ["fund-season", "Earnings season"]] },
       { label: "Through its industries", items: [["fund-look", "Calls & scores"], ["fund-val", "Valuation & fundamentals"], ["fund-kpi", "KPIs & cycle"], ["fund-scen", "Scenarios & debates"], ["fund-dist", "Distributions"]] },
       { label: "Foreign Affairs", items: [["fund-macro", "Macro"], ["fund-world", "World events"], ["fund-trade", "Trade"], ["fund-reg", "Regulation"]] },
@@ -7998,7 +8028,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     // What its biggest industries' reports say on a topic: the backend's own words, shown as they are.
     const IND = (key, k = 3) => { const rs = FundAn.indReads(fd.cov, fd.digests, key, k); return rs.length ? `<div class="small" style="display:grid;gap:3px;margin:6px 0;padding:8px 10px;border-left:3px solid var(--line)"><span class="eyebrow">What its biggest industries' reports say: ${esc(FundAn.IND_READ_LABEL[key] || key)}</span>${rs.map((x) => `<div><b>${esc(x.industry)}</b> <span class="mono muted">${pct(x.weight, false, 1)}</span>${x.kind === "quant" ? " · code-only" : ""}: ${esc(x.text)}</div>`).join("")}</div>` : ""; };
     const VC = { attractive: "pos", neutral: "neu", unattractive: "neg" }, VS = { outperform: "pos", "in line": "neu", underperform: "neg" };
-    const writing = fd.writing ? `<div class="notice info"><span><b>Writing ${esc(fd.sym)}'s analysis</b> on top of its industries' analysis: six analysts at once, plus the outlook (${Math.round((Date.now() - (fd.writeStart || Date.now())) / 1000)}s so far). Everything else on the page is already in.</span><button class="sm" data-fund-stop="1">Stop</button></div>` : ghNotice("fund", fd);
+    const writing = fd.writing ? `<div class="notice info"><span><b>Writing ${esc(fd.sym)}'s analysis</b> on top of its industries' analysis: seven analysts at once, plus the outlook (${Math.round((Date.now() - (fd.writeStart || Date.now())) / 1000)}s so far). Everything else on the page is already in.</span><button class="sm" data-fund-stop="1">Stop</button></div>` : ghNotice("fund", fd);
     const fill = S.fundFill?.sym === fd.sym ? `<div class="notice info"><span>Filling the industries no run covers, code only (data and scores, no Claude): ${S.fundFill.done} of ${S.fundFill.n} done${S.fundFill.now ? `, now ${esc(S.fundFill.now)}` : ""}.</span></div>` : "";
     const left = c.industries.filter((g) => g.status === "not_analyzed" && !(fd.fillSkip || {})[g.industry]);
     const leftNote = !S.fundFill && left.length ? `<div class="notice warn"><span>${left.length} industr${left.length === 1 ? "y" : "ies"} (${pct(left.reduce((a, g) => a + g.weight, 0), false, 1)} of the fund) not covered yet.</span><button class="sm" data-fund-fill="${esc(fd.sym)}" ${busy() || !S.mcp ? "disabled" : ""}>Fill ${Math.min(left.length, 20)} more, code only</button></div>` : "";
@@ -8068,7 +8098,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       ${core.vs_benchmark?.why ? `<div class="callout"><div class="callout-head"><b>Against ${esc(fd.bench.symbol)}</b>${core.vs_benchmark.call ? `<span class="pill ${VS[core.vs_benchmark.call]}">${esc(core.vs_benchmark.call)}</span>` : ""}</div><div class="small">${fundCites(core.vs_benchmark.why, idx)}</div></div>` : ""}
       ${core.strategy ? `<div class="small"><b>How it's run:</b> ${fundCites(core.strategy, idx)}</div>` : ""}
       ${hz ? `<h3>What drives each window</h3><div class="hz-grid hz2">${hz}</div>` : ""}${scen}${issues}` : `<div class="small muted">${fd.writing ? "Being written" : "Not written yet."}</div>`;
-    const thesisSec = sec("fund-thesis", "Analysis", "six analysts at once on the fund's dossier; every claim cites it", thesis);
+    const thesisSec = sec("fund-thesis", "Analysis", "seven analysts at once on the fund's dossier; every claim cites it", thesis);
     // ---- scores and fit: the company page's scorecard, on the fund, against its benchmark on the same scorecard
     const PK = FundMore.TYPES, PL = (k) => Score.PILLAR_LABELS[k] || k, BC = fd.benchCard, bsym = esc(fd.bench.symbol);
     const fmtOwn = (i) => (["beta", "shp"].includes(i.key) ? fix(i.value, 2) : ["dy", "exp"].includes(i.key) ? pct(i.value, false, 2) : /^ex/.test(i.key) || i.key === "mdd" ? pct(i.value) : pct(i.value, false, 0));
@@ -8478,7 +8508,9 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       <div class="tbl-wrap"><table><thead><tr><th>Input</th><th>As of</th><th class="n">Age</th><th></th></tr></thead><tbody>${FR.map((r) => `<tr><td>${esc(r.what)}</td><td class="mono">${esc(r.date || "—")}</td><td class="n ${r.age > 14 ? "down" : ""}">${r.age === null ? "—" : r.age + "d"}</td><td class="small muted">${esc(r.note)}</td></tr>`).join("")}</tbody></table></div>
       ${fd.dlog?.length ? `<h3>Daily updates</h3><div class="tbl-wrap"><table class="wrap-table"><thead><tr><th>Day</th><th>What it did</th><th>Why</th></tr></thead><tbody>${fd.dlog.slice(0, 10).map((x) => `<tr><td class="mono">${esc(x.date)}</td><td>${esc(ACT[x.action] || x.action)}${x.flips?.length ? `<div class="small"><b>Calls changed:</b> ${esc(x.flips.join("; "))}</div>` : ""}${x.err ? `<div class="small down">${esc(x.err)}</div>` : ""}</td><td class="wr small">${esc((x.why || []).join("; ") || "—")}</td></tr>`).join("")}</tbody></table></div>` : ""}
       <div class="small muted">Each time the page opens, code checks what moved since the calls (code's starting point moving a full notch or clearly crossing zero, a move of a normal month or more, a big holding reporting, the write-up's inputs, or calls a week old) and redoes only that, by itself: the calls (one Claude call) or, when the write-up's inputs moved, the whole analysis. "Update my funds" on the fund list does the same for every fund you've analyzed.</div>`) : "";
-    const secs = [snap, leanSec, thesisSec, fitSec, plan, freshSec, holdSec, indSec, actSec, covSec, peerSec, addTo(perfSec, twBlock("fund", fd.sym, tim)), riskSec, stressSec, tech, streetF, news, seasonSec, lookSec, valSec, kpiSec, scenSec, dist, macroSec, worldSec, tradeSec, regSec, drv, calSec];
+    // ---- money and owners, through the biggest holdings
+    const moneySec = fundMoneySec(fd, P.money, idx);
+    const secs = [snap, leanSec, thesisSec, fitSec, plan, freshSec, holdSec, indSec, actSec, covSec, peerSec, moneySec, addTo(perfSec, twBlock("fund", fd.sym, tim)), riskSec, stressSec, tech, streetF, news, seasonSec, lookSec, valSec, kpiSec, scenSec, dist, macroSec, worldSec, tradeSec, regSec, drv, calSec];
     if (fd.bond) { const w0 = (id, label) => (fd.bondFull ? [id, label] : null), bs = bondSecs(fd), g = [{ label: "Snapshot", items: [["bond-snap", "Verdict & calls"]] }, { label: "Performance", items: [["fund-perf", "Returns & times like this"]] }, { label: "Our analysis", items: [w0("bond-calls", "Where it's going"), w0("bond-thesis", "Analysis"), w0("bond-scen", "Scenarios")] },
         { label: "Risk & patterns", items: [["fund-risk", "Risk"], ["fund-stress", "Stress & boom tests"], ["fund-tech", "Timeframe patterns"]] },
         { label: "Rates & credit", items: [["bond-shocks", "What moves its price"], fd.bondM?.lend?.rows?.length ? ["bond-lend", "Who it lends to"] : null, w0("bond-risks", "Risks & watch"), ["bond-macro", "The backdrop"]] },
@@ -12868,7 +12900,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       coSafe(() => coPerf(co)), coSafe(() => coRiskSec(co)), coSafe(() => coStreet(co)), coSafe(() => coStress(co)),
       run ? coSafe(() => coLandscape(co)) : "", run ? coSafe(() => coPeers(co)) : "", coSafe(() => coKpis(co, t)), coSafe(() => coChain(co, t)), coSafe(() => coCalls(co)),
       coSafe(() => coMacro(co, t)), coSafe(() => coWorld(co, t)), coSafe(() => coTrade(co, t)), coSafe(() => coTech(co)),
-      coSafe(() => coFund(co)), coSafe(() => coHealth(co)), coSafe(() => coValuation(co)), coSafe(() => coDividends(co)), coSafe(() => coOwnership(co)), coSafe(() => coEarnings(co)), coSafe(() => coBusiness(co)),
+      coSafe(() => coFund(co)), coSafe(() => coHealth(co)), coSafe(() => coValuation(co)), coSafe(() => coDividends(co)), coSafe(() => coMoney(co, t)), coSafe(() => coOwnership(co)), coSafe(() => coEarnings(co)), coSafe(() => coBusiness(co)),
       coSafe(() => coReg(co, t)), coSafe(() => coScenDeb(co, t)), coSafe(() => coCalendar(co, t)), run ? coSafe(() => coDrivers(co, t)) : ""];
     return `${notices}<div class="shell">${sideNav(companyGroups(co))}<div class="stream">${secs.map((h) => withRead(co, t, h)).join("")}</div></div>`;
   }
@@ -13403,7 +13435,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   }
   /** The company page's sidebar: the 13 panels, then the three for the rest of our analysis. */
   function companyGroups(co) {
-    const run = !!co.run, I = co.lensIn || {};
+    const run = !!co.run, I = co.lensIn || {}, t0 = (c) => c.thesis?.thesis || c.partial;
     const it = (ok, id, l) => (ok ? [id, l] : null);
     return [
       { label: "Snapshot", items: [["co-snap", "Snapshot"]] },
@@ -13418,7 +13450,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       { label: "Fundamentals", items: [it(co.fh?.length >= 2, "co-fund", "Statements"), ["co-health", "Health & quality"]] },
       { label: "Valuation", items: [["co-val", "Multiples & DCF"]] },
       { label: "Dividends", items: [["co-div", "Dividends"]] },
-      { label: "Ownership & ESG", items: [["co-own", "Holders, insiders, ESG"]] },
+      { label: "Ownership & ESG", items: [it(co.data?.stmts || t0(co)?.money, "co-money", "Money & owners"), ["co-own", "Holders, insiders, ESG"]] },
       { label: "Earnings", items: [it(co.earn?.past?.length || co.earn?.next, "co-earn", "Surprises & reactions")] },
       { label: "Business", items: [["co-biz", "Business overview"]] },
       { label: "Regulation & Legal", items: [it(I.rules?.length || I.regItems?.length, "co-reg", "Rules, policy, litigation")] },
@@ -13578,6 +13610,34 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   }
 
   // ------------------------------------------------------------- 11. ownership and ESG
+  /**
+   * Money & owners: the money desk's read (where the cash went and whether it earned its keep, who owns the stock and
+   * who's trading it) over code's five-year table of where operating cash went.
+   */
+  function coMoney(co, t) {
+    let mf = null; try { mf = Company.moneyFacts(co.data, today()); } catch { mf = null; }
+    const m = t?.money;
+    if (!m && !mf) return "";
+    const B = (x) => (isNum(num(x)) ? `${x < 0 ? "−" : ""}$${Math.abs(x) >= 1e9 ? (Math.abs(x) / 1e9).toFixed(1) + "B" : (Math.abs(x) / 1e6).toFixed(0) + "M"}` : "n/a");
+    const COL = { capex: "var(--accent)", dividends: "var(--pos)", buybacks: "var(--c4)" };
+    const segs = (mf?.uses || []).filter((u) => isNum(u.share) && u.share > 0.005);
+    const bar = mf && mf.tot.ocf > 0 && segs.length ? `<div class="mbar" role="img" aria-label="Where operating cash went">${segs.map((u) => `<span style="flex:${Math.max(u.share, 0.02).toFixed(3)};background:${COL[u.k] || "var(--c3)"}"></span>`).join("")}</div>
+      <div class="mlegend small">${(mf.uses || []).map((u) => `<span><i style="background:${COL[u.k] || "var(--c3)"}"></i>${esc(u.k[0].toUpperCase() + u.k.slice(1))} <b class="mono">${B(u.v)}</b> <span class="muted">${isNum(u.share) ? Math.round(u.share * 100) + "%" : ""}</span></span>`).join("")}</div>
+      <div class="small muted">Operating cash over fiscal ${esc(mf.rows[0].year)}-${esc(mf.rows[mf.rows.length - 1].year)}: <b class="mono">${B(mf.tot.ocf)}</b>. "The rest" is what went to acquisitions, debt and the cash pile together${mf.tot.ocf - mf.tot.capex - mf.tot.div - mf.tot.buyback < 0 ? " (negative: it borrowed or drew on cash to pay for the rest)" : ""}. Diluted shares ${isNum(mf.sharesChg) ? `${mf.sharesChg >= 0 ? "+" : ""}${(mf.sharesChg * 100).toFixed(1)}%` : "n/a"} over the period.</div>` : "";
+    const VC = { "shareholder-friendly": "pos", balanced: "neu", weak: "neg", accumulating: "pos", steady: "neu", distributing: "neg" };
+    const pill = (v) => (v ? `<span class="pill ${VC[v] || "neu"}">${esc(v)}</span>` : "");
+    const row = (l, v) => (v ? `<li><b>${l}:</b> ${rich(v)}</li>` : "");
+    const c = m?.capital || {}, o = m?.owners || {};
+    const cap = `<div class="box"><div class="dim-head"><b>Where the cash goes</b>${pill(c.verdict)}</div>${c.summary ? `<p class="small">${rich(c.summary)}</p>` : ""}${bar}
+      ${(c.uses || []).length ? `<ul class="dlist small">${c.uses.map((u) => `<li><b>${esc(u.use[0].toUpperCase() + u.use.slice(1))}</b>${u.share ? ` <span class="mono muted">${esc(u.share)}</span>` : ""}: ${rich(u.read)}</li>`).join("")}</ul>` : ""}
+      ${c.cash_quality || c.dilution || c.balance_sheet ? `<ul class="dlist small">${row("Cash quality", c.cash_quality)}${row("Dilution", c.dilution)}${row("Balance sheet", c.balance_sheet)}</ul>` : ""}</div>`;
+    const ins = mf?.insiders, insK = ins ? `<div class="small muted">Insiders, last 12 months: ${ins.buys} open-market buy${ins.buys === 1 ? "" : "s"} (${B(ins.bought)}), ${ins.sells} sale${ins.sells === 1 ? "" : "s"} (${B(ins.sold)}).</div>` : "";
+    const own = m ? `<div class="box"><div class="dim-head"><b>Who owns it, and who's trading</b>${pill(o.flow)}</div>${o.summary ? `<p class="small">${rich(o.summary)}</p>` : ""}
+      <ul class="dlist small">${row("Insiders", o.insiders)}${row("Institutions", o.institutions)}${row("Wall Street", o.street_trend)}${row("What it says", o.signal)}</ul>${insK}</div>` : "";
+    const gov = m?.governance ? `<div class="small"><b>Governance:</b> ${rich(m.governance)}</div>` : "";
+    const note = !m ? `<div class="small muted">${co.writing ? "Our read is being written." : "Our read on these comes with the next analysis (Rewrite)."}</div>` : "";
+    return sec("co-money", "Money & owners", `where ${esc(co.sym)}'s cash has gone, and who is buying or selling the stock`, `<div class="two">${cap}${own}</div>${gov}${note}`);
+  }
   function coOwnership(co) {
     const o = co.data?.own || {}, pos = o.pos, fl = o.float, row = co.row || {}, ev = o.eod || null, sym = esc(co.sym);
     const shr = (x) => { x = num(x); return !isNum(x) ? "—" : x >= 1e9 ? (x / 1e9).toFixed(2) + "B" : x >= 1e6 ? (x / 1e6).toFixed(1) + "M" : x >= 1e3 ? (x / 1e3).toFixed(0) + "K" : Math.round(x).toLocaleString(); };

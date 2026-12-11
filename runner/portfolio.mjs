@@ -81,9 +81,10 @@ async function main() {
   await mcp.connectAll();
   let page = null;
   setCacheTtl(env.CLAUDE_CACHE_TTL || "5m");
+  // A company or fund writes eight parts and its calls at once: up to 14 calls run together (8 otherwise).
   const sampler = new Sampler({ apiKey: need("ANTHROPIC_API_KEY"), baseUrl: env.ANTHROPIC_BASE_URL || undefined,
     models: { complex: env.CLAUDE_MODEL_COMPLEX || "claude-opus-5-5", default: env.CLAUDE_MODEL_DEFAULT || "claude-sonnet-5-5", quick: env.CLAUDE_MODEL_QUICK || "claude-sonnet-5-5", lead: env.CLAUDE_MODEL_COMPLEX || "claude-opus-5-5" },
-    effort: {}, budgetUsd: env.CLAUDE_BUDGET_USD || 15, directConcurrency: 8, mode: env.CLAUDE_MODE === "batch" ? "batch" : "direct", log,
+    effort: {}, budgetUsd: env.CLAUDE_BUDGET_USD || 15, directConcurrency: Number(env.CLAUDE_CONCURRENCY) || (["company", "fund"].includes(req.kind) ? 14 : 8), mode: env.CLAUDE_MODE === "batch" ? "batch" : "direct", log,
     logCalls: true, flushMs: 2000, pollMs: 15000, stragglerMin: 10, directAfterMin: 0, execTool: (id, name, input) => page.evaluate(([a, b, c]) => window.__job_tool(a, b, c), [id, name, input]) });
 
   // GitHub's runners come with Google Chrome; the workflow sets PW_CHANNEL=chrome then, so no browser download is needed.
@@ -95,9 +96,10 @@ async function main() {
   await page.exposeFunction("__job_spent", () => Math.round((sampler.usage.usd - sampler.usdAtStart) * 10000) / 10000);
   await page.exposeFunction("__job_mcp_list", async (server) => { try { return { value: await mcp.listTools(server) }; } catch (e) { return { error: e }; } });
   await page.exposeFunction("__job_mcp_call", async (server, tool, input) => { try { return { value: await mcp.callTool(server, tool, input) }; } catch (e) { return { error: e }; } });
-  // A comparison's data calls are few and wanted at once: FMP's pace there is 120 ms between calls (500 a minute), with
-  // retries on a rate limit; JOB_FMP_GAP_MS overrides it (raise it for a small FMP plan).
-  const job = { industries: 4, pool: 4, bodies: 4, fmpGapMs: Number(env.JOB_FMP_GAP_MS || (req.kind === "compare" ? 120 : 230)) };
+  // A comparison's, company's or fund's data calls are few (about 80-130) and wanted at once: FMP's pace there is 120 ms
+  // between calls (500 a minute), with retries on a rate limit; a portfolio keeps 230 ms. JOB_FMP_GAP_MS overrides it
+  // (raise it for a small FMP plan).
+  const job = { industries: 4, pool: 4, bodies: 4, fmpGapMs: Number(env.JOB_FMP_GAP_MS || (["compare", "company", "fund"].includes(req.kind) ? 120 : 230)) };
   await page.addInitScript(`window.__JOB_CFG__ = ${JSON.stringify({ job })};\n` + readFileSync(join(here, "lib/shim.js"), "utf8"));
   const html = readFileSync(resolve(here, "../web/industry-scorer.html"), "utf8"), pagePath = join(outDir, "industry-scorer-job.html");
   writeFileSync(pagePath, "<!doctype html><html><head><meta charset=utf8><meta name=viewport content='width=device-width,initial-scale=1'></head><body>" + html + "</body></html>");
@@ -155,7 +157,11 @@ async function main() {
   // branch as cache/indDigest.json.gz, each tied to its run's save time, so a new save rebuilds only that one.
   const cacheFile = join(resolve(args.exports || "exports"), "cache", "indDigest.json.gz");
   let digestIn = 0;
-  if (existsSync(cacheFile)) try { const dc = readMaybeGz(cacheFile); digestIn = await page.evaluate((x) => window.__industryScorer.cachePut("indDigest", x), dc); log(`${digestIn} industry digests from earlier jobs`); } catch (e) { log(`industry digest cache unreadable (${e.message}); building them`); }
+  // What each kept digest was built from (its run's save time): the job saves the cache back when any entry is new or
+  // rebuilt, so a refreshed industry run is digested once, not by every later fund job.
+  const digestSig = (dc) => Object.entries(dc?.runs || {}).map(([sl, e]) => `${sl}@${e?.saved_at || ""}@${e?.dg?.v ?? ""}`).sort().join("|");
+  let sigIn = "";
+  if (existsSync(cacheFile)) try { const dc = readMaybeGz(cacheFile); sigIn = digestSig(dc); digestIn = await page.evaluate((x) => window.__industryScorer.cachePut("indDigest", x), dc); log(`${digestIn} industry digests from earlier jobs`); } catch (e) { log(`industry digest cache unreadable (${e.message}); building them`); }
   if (industries < 8) { console.error("Too few industry runs in the exports branch to build a target distribution."); process.exit(1); }
 
   // A comparison reads the analyses already written for its tickers (saved in the exports branch by earlier runs).
@@ -168,8 +174,9 @@ async function main() {
   }
   await page.evaluate((r) => (r.kind === "portfolio" ? window.__industryScorer.portfolio(r) : window.__industryScorer.analyzeOne(r)), req);
   let last = "";
+  // Checked every 3 seconds (it was 10), so a finished analysis is saved without waiting; a line is logged only when it changes.
   for (;;) {
-    await new Promise((r) => setTimeout(r, 10000));
+    await new Promise((r) => setTimeout(r, 3000));
     const st = await page.evaluate((o) => (o ? window.__industryScorer.oneStatus() : window.__industryScorer.portfolioStatus()), one);
     const line = `${st.label} · $${sampler.usage.usd.toFixed(2)}`; if (line !== last) { log(line); last = line; }
     if (!st.busy) { if (st.error) { console.error("The analysis failed: " + st.error); summary(`### ${one ? req.symbol : "Portfolio " + req.name}: failed\n\n> ${st.error}`); process.exit(1); } break; }
@@ -177,7 +184,7 @@ async function main() {
   }
   if (opened) log(`${opened} industry runs opened in full`);
   try { const dc = await page.evaluate(() => window.__industryScorer.cacheGet("indDigest")), n = Object.keys(dc?.runs || {}).length;
-    if (n > digestIn) { writeFileSync(join(outDir, "indDigest.json.gz"), gzipSync(Buffer.from(JSON.stringify(dc)), { level: 9 })); log(`${n} industry digests kept for later jobs (${n - digestIn} new)`); } } catch (e) { log(`couldn't keep the industry digests (${e.message})`); }
+    if (n && digestSig(dc) !== sigIn) { writeFileSync(join(outDir, "indDigest.json.gz"), gzipSync(Buffer.from(JSON.stringify(dc)), { level: 9 })); log(`${n} industry digests kept for later jobs (${Math.max(0, n - digestIn)} new, the rest rebuilt where their run changed)`); } } catch (e) { log(`couldn't keep the industry digests (${e.message})`); }
   const res = await page.evaluate((o) => (o ? window.__industryScorer.oneResult() : window.__industryScorer.portfolioResult()), one);
   if (!res) { console.error("No result came back."); process.exit(1); }
   res.job = { id: req.id, cost_usd: Math.round(sampler.usage.usd * 100) / 100, requests: sampler.usage.requests, mcp_calls: mcp.calls, minutes: Math.round((Date.now() - t0) / 60000), run: env.GITHUB_RUN_ID || null, industries };

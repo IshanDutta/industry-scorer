@@ -33,6 +33,7 @@
       const c = d?.cos?.find((x) => P.tick(x.symbol) === sym) || null;
       return { ticker: h.ticker, name: h.name, weight: h.weight / tot, px: h.px, industry: h.industry, sector: h.sector, kind: d?.kind || null, inTop50: !!c, rank: c?.rank ?? null, ind_n: d?.cos?.length || null,
         pe: c?.pe ?? NaN, r1y: c?.r1y ?? NaN, r3m: c?.r3m ?? NaN, div: c?.div ?? NaN, opm: c?.opm ?? NaN, g: c?.g ?? NaN, beta: c?.beta ?? NaN, next: c?.next || null, beats: c?.beats || null,
+        sh: c?.sh ?? NaN, sbc: c?.sbc ?? NaN, fcf: c?.fcf ?? NaN, nd: c?.nd ?? NaN, ic: c?.ic ?? NaN, ib: c?.ib ?? NaN, isn: c?.isn ?? NaN, oc: c?.oc ?? NaN, sp: c?.sp ?? NaN, rv: c?.rv ?? NaN,
         call12: d ? d.lean?.["12M"] || d.calls?.["12M"]?.call || "" : "", exp12: d?.expected12 ?? null };
     });
   }
@@ -165,6 +166,40 @@
    * (CoFacts.performance), g1/g3/g5 (risk against the benchmark), gS (against SPY), ep (crises), sens (measured)}).
    * Returns {blocks: {name: text}, idx: {ID: label}}: each analyst gets the blocks its fields draw on.
    */
+  /**
+   * Money and owners through the fund's biggest holdings (code), from their industry runs' figures: what they pay out
+   * (dividends and net buybacks), dilution and stock pay, cash and debt, and who is buying or selling them (insiders,
+   * institutions, short sellers, analysts' estimate revisions). Weighted by the fund over the holdings with each figure;
+   * "cover" is the share of the fund those holdings make up. Null when no holding has the figures (an older digest).
+   */
+  function moneyFacts(fd) {
+    // A share count that moved more than 30% in a year is a split or a data slip (FMP gave one big holding -100%), not a buyback.
+    const H = (fd?.hold || []).filter((h) => h.inTop50).map((h) => (isNum(h.sh) && Math.abs(h.sh) > 0.3 ? { ...h, sh: NaN } : h));
+    const w = (k, f = (x) => x) => { let a = 0, b = 0; for (const h of H) { const v = f(h); if (isNum(v)) { a += h.weight * v; b += h.weight; } } return b > 0 ? { v: a / b, cover: b } : { v: NaN, cover: 0 }; };
+    const cap = (lo, hi) => (h, k) => (isNum(h[k]) ? Math.max(lo, Math.min(hi, h[k])) : NaN);
+    const has = H.filter((h) => [h.sh, h.fcf, h.nd, h.ib, h.oc, h.sp].some(isNum));
+    if (!has.length) return null;
+    const share = (f) => { let a = 0, b = 0; for (const h of H) { const v = f(h); if (v === null) continue; b += h.weight; if (v) a += h.weight; } return b > 0 ? { v: a / b, cover: b } : { v: NaN, cover: 0 }; };
+    const agg = {
+      div: w("div", (h) => h.div), buyback: w("sh", (h) => (isNum(h.sh) ? -h.sh : NaN)), sh: w("sh", (h) => h.sh), sbc: w("sbc", (h) => h.sbc), fcf: w("fcf", (h) => h.fcf),
+      nd: w("nd", (h) => cap(-5, 10)(h, "nd")), ic: w("ic", (h) => cap(0, 50)(h, "ic")), oc: w("oc", (h) => h.oc), sp: w("sp", (h) => h.sp), rv: w("rv", (h) => h.rv),
+      buying: share((h) => (isNum(h.ib) ? h.ib > 0 : null)), heavy_selling: share((h) => (isNum(h.isn) ? h.isn >= 1.5 : null)), diluting: share((h) => (isNum(h.sh) ? h.sh > 0.01 : null)), stretched: share((h) => (isNum(h.nd) ? h.nd > 3 : null)),
+    };
+    agg.yield = { v: (isNum(agg.div.v) ? agg.div.v : 0) + (isNum(agg.buyback.v) ? agg.buyback.v : 0), cover: Math.min(agg.div.cover || 0, agg.buyback.cover || 0) };
+    const rows = H.slice(0, 15).map((h) => ({ ticker: h.ticker, weight: h.weight, div: h.div, buyback: isNum(h.sh) ? -h.sh : NaN, sbc: h.sbc, fcf: h.fcf, nd: h.nd, ib: h.ib, isn: h.isn, oc: h.oc, sp: h.sp, rv: h.rv }));
+    const cov = has.reduce((a, h) => a + h.weight, 0);
+    return { agg, rows, cover: cov };
+  }
+  function moneyText(fd, mf) {
+    if (!mf) return "";
+    const a = mf.agg, C = (x) => (x.cover ? ` (${pc(x.cover, 0)} of the fund)` : "");
+    const ids = new Map((fd.hold || []).slice(0, 25).map((h, i) => [h.ticker, "H" + (i + 1)]));
+    return [`## MONEY AND OWNERS THROUGH ITS HOLDINGS (code: the holdings' own figures from their industry runs, weighted by the fund; the holdings with figures make up ${pc(mf.cover, 0)} of it)`,
+      `Payout: dividend yield ${pc(a.div.v, 2)}${C(a.div)}, net buyback yield ${spf(a.buyback.v)} (share count change, inverted)${C(a.buyback)}, so shareholder yield about ${pc(a.yield.v, 2)}. ${pc(a.diluting.v, 0)} of the fund (by weight, of those with figures) is in companies whose share count grew over 1% in a year.`,
+      `Cash and debt: free-cash margin ${pc(a.fcf.v)}${C(a.fcf)}, stock pay ${pc(a.sbc.v, 2)} of revenue${C(a.sbc)}, net debt ${f1(a.nd.v, 2)}x EBITDA (each capped at -5 to 10)${C(a.nd)}, interest cover ${f1(a.ic.v, 1)}x (capped at 50); ${pc(a.stretched.v, 0)} of the fund is in companies above 3x net debt to EBITDA.`,
+      `Owners: insiders bought on the open market in ${pc(a.buying.v, 0)} of the fund (by weight) over the last year, and sold at 1.5x their normal pace or more in ${pc(a.heavy_selling.v, 0)}; institutions changed their stake by ${isNum(a.oc.v) ? (a.oc.v > 0 ? "+" : "") + a.oc.v.toFixed(2) + "pp" : "n/a"} last quarter${C(a.oc)}; short interest ${pc(a.sp.v, 1)} of float${C(a.sp)}; analysts' EPS estimates ${spf(a.rv.v)} over 90 days${C(a.rv)}.`,
+      `The biggest holdings: ${mf.rows.map((r) => `${ids.get(r.ticker) ? `[${ids.get(r.ticker)}] ` : ""}${r.ticker} ${pc(r.weight, 1)}: yield ${pc(r.div, 1)}, buyback ${spf(r.buyback)}, FCF margin ${pc(r.fcf, 0)}, net debt ${f1(r.nd, 1)}x, insider buys ${isNum(r.ib) ? r.ib : "n/a"}, sales vs normal ${f1(r.isn, 1)}x, institutions ${isNum(r.oc) ? (r.oc > 0 ? "+" : "") + r.oc.toFixed(1) + "pp" : "n/a"}, short ${pc(r.sp, 1)}, EPS revisions ${spf(r.rv)}`).join("; ")}.`].join("\n");
+  }
   function dossier(fd, today) {
     const base = P.dossier(fd), idx = { ...base.idx }, B = {};
     const put = (lines, id, label, line) => { idx[id] = label; lines.push(`[${id}] ${line}`); };
@@ -174,6 +209,7 @@
     (fd.hold || []).slice(0, 25).forEach((x, i) => put(h, "H" + (i + 1), `${x.ticker} ${x.name}`, `${x.ticker} ${trim(x.name, 40)}: ${pc(x.weight, 2)} of the fund; ${x.industry || "no industry"}${x.inTop50 ? `, #${x.rank} of ${x.ind_n} by size` : x.industry ? ", outside its industry's top 50" : ""}${x.kind === "quant" ? " (code-only industry)" : ""}. P/E ${f1(x.pe)}, 1Y ${spf(x.r1y)}, 3M ${spf(x.r3m)}, yield ${pc(x.div, 2)}, op margin ${pc(x.opm)}, revenue growth ${spf(x.g)}, beta ${f1(x.beta, 2)}${x.next ? `, next report ${x.next}` : ""}${x.beats ? `, beat ${x.beats}` : ""}. Its industry's 12-month call: ${x.call12 || "n/a"} (expected ${sp(x.exp12)}).${x.co ? ` Its own analysis: ${x.co}` : ""}`));
     const c = fd.conc; if (c) h.push(`Concentration: ${c.n} stock holdings; top 1 ${pc(c.top1)}, top 10 ${pc(c.top10)}, top 25 ${pc(c.top25)}; effective number of holdings ${f1(c.effective_n, 0)}.`);
     B.hold = h.join("\n");
+    B.money = moneyText(fd, moneyFacts(fd));
     // P: price-based facts (the fund's own)
     const p = [`## THE FUND'S OWN PRICE HISTORY (dividend-adjusted)`], pf = fd.perf || {}, bs = fd.bench?.symbol || "the benchmark";
     if (fd.retRows?.length) put(p, "P1", "Returns", `Returns: ${fd.retRows.map((r) => `${r.label} ${sp(r.value)}${r.ann ? " a year" : ""}${isNum(r.bench) ? ` (${bs} ${sp(r.bench)}, SPY ${sp(r.spy)})` : ""}`).join("; ")}.`);
@@ -255,7 +291,8 @@
     exposures: {},
   };
   // The industry reports each analyst gets beside its dossier (the keys of each digest's "reads"): lean on these.
-  const PART_IND = { core: ["val", "fund", "health", "earn", "fit", "div", "cycle"], calls: ["calls", "stress", "fit"], markets: ["perf", "risk", "street", "news", "stress", "tech", "div", "earn"], context: ["cycle", "macro"], world: ["macro", "world"], exposures: ["trade", "reg"] };
+  const PART_IND = { core: ["val", "fund", "health", "earn", "fit", "div", "cycle"], calls: ["calls", "stress", "fit"], markets: ["perf", "risk", "street", "news", "stress", "tech", "div", "earn"], context: ["cycle", "macro"], world: ["macro", "world"], exposures: ["trade", "reg"],
+    money: ["div", "health"], world_macro: ["macro"], world_ind: ["macro"], world_events: ["world"], exp_trade: ["trade"], exp_rules: ["reg"] };
   const SCHEMA = {
     core: `{"headline": "one sentence: what owning this fund means now",
  "verdict": {"call": "attractive | neutral | unattractive", "summary": "2-3 sentences: is it worth owning now, and for whom"},
@@ -309,6 +346,24 @@ Sizes: one entry for EVERY indicator MI and every situation WS listed. Size ever
  ${READ(PANELS.exposures)}}
 Sizes: one entry for EVERY country TC, rule RL, item LI and outside holding O listed.`,
   };
+  SCHEMA.money = `{"capital": {"verdict": "shareholder-friendly | balanced | weak", "summary": "2-3 sentences: what the fund's companies do with their cash (dividends, buybacks, investment) and whether owners are paid well, cited", "cash_quality": "one sentence: free cash, stock pay and dilution through the holdings, cited", "balance_sheet": "one sentence: debt and interest cover, and which big holdings are stretched, cited"},
+ "owners": {"flow": "accumulating | steady | distributing", "summary": "2-3 sentences: who is buying or selling the fund's companies (insiders, institutions, short sellers) and what analysts' estimate revisions say, cited", "signal": "one sentence: what that says for the fund over the next 12 months"},
+ "standouts": [{"id": "H1", "tone": "good | bad", "why": "one sentence with the numbers: a big holding that stands out on payout, dilution, debt or who is trading it"}],
+ "reads": {}}
+Sizes: 3-6 standouts, only among the holdings with figures; never invent a number.`;
+  // The two biggest parts are each written as two halves at once (the same fields, words and rules, cut where the second
+  // half's first field starts), so the slowest call takes about half as long; the halves' answers are merged into the
+  // one part before cleaning, so what's saved and shown is unchanged.
+  const SPLIT = { world: ["world_macro", "world_events"], exposures: ["exp_trade", "exp_rules"] };
+  const SPLIT_OF = Object.fromEntries(Object.entries(SPLIT).flatMap(([p, hs]) => hs.map((h) => [h, p])));
+  const cutSchema = (src, from, to, sizes) => { const body = src.slice(src.indexOf(from), to ? src.indexOf(to) : src.indexOf(' "reads"')).trimEnd().replace(/,$/, "");
+    return `{${body.replace(/^{/, "")},\n "reads": {}}\nSizes: ${sizes}`; };
+  SCHEMA.world_macro = cutSchema(SCHEMA.world, '{"macro_overall"', ' "world_overall"', 'one entry for EVERY indicator MI listed. Size every "hit" and the "pain" from the stress test and the measured sensitivities; never invent a number. "vs_industries": whether the fund feels it the same as its industries\' reports say, more, less, or the other way (holdings, weights).');
+  SCHEMA.world_ind = cutSchema(SCHEMA.world, '"indicators"', ' "world_overall"', 'one entry for EVERY indicator MI listed for you below. Size every "hit" from the stress test and the measured sensitivities; never invent a number. "vs_industries": whether the fund feels it the same as its industries\' reports say, more, less, or the other way (holdings, weights).');
+  SCHEMA.world_events = cutSchema(SCHEMA.world, '"world_overall"', null, 'one entry for EVERY situation WS listed. "vs_industries": whether the fund feels it the same as its industries\' reports say, more, less, or the other way (holdings, weights).');
+  SCHEMA.exp_trade = cutSchema(SCHEMA.exposures, '{"trade_overall"', ' "reg_overall"', "one entry for EVERY country TC listed.") .replace(/,\n "reads"/, `,\n${SCHEMA.exposures.slice(SCHEMA.exposures.indexOf(' "outside"'), SCHEMA.exposures.indexOf(' "reads"')).trimEnd().replace(/,$/, "")},\n "reads"`).replace("country TC listed.", "country TC and outside holding O listed.");
+  SCHEMA.exp_rules = cutSchema(SCHEMA.exposures, '"reg_overall"', ' "outside"', "one entry for EVERY rule RL and item LI listed.");
+  Object.assign(PANELS, { money: {}, world_macro: {}, world_ind: {}, world_events: {}, exp_trade: {}, exp_rules: {} });
   /** The industry report reads each fund panel sits next to (the keys of each digest's "reads"). */
   const PANEL_IND = { macro_ind: [], active: [], score: ["fit"], cycle: ["cycle"], season: ["calls", "earn"], debates: [], holdings: ["fit"], industries: ["cycle"], valuation: ["val"], fundamentals: ["fund", "health", "earn"], income: ["div"], perf: ["perf"], risk: ["risk"], calendar: ["calls"],
     times: [], stress: ["stress"], sens: [], look: ["fit"], tech: ["tech"], street: ["street"], news: ["news"], dist: ["div"], trade: ["trade"], regulation: ["reg"], world: ["world"] };
@@ -326,7 +381,8 @@ Sizes: one entry for EVERY country TC, rule RL, item LI and outside holding O li
     const lines = keys.map((k) => { const r = indReads(fd.cov, fd.digests, k, 2); return r.length ? `${IND_READ_LABEL[k]}: ${r.map((x) => `${x.industry} (${pc(x.weight)} of the fund): ${trim(x.text, 220)}`).join(" | ")}` : ""; }).filter(Boolean);
     return lines.length ? `## WHAT ITS BIGGEST INDUSTRIES' OWN REPORTS SAY (the page shows these next to your work: build on them, say where the fund differs, never repeat them)\n${lines.join("\n")}` : "";
   }
-  const BLOCKS = { core: ["base", "score", "hold", "val", "tech"], calls: ["base", "score", "perf", "val", "cal", "deb", "tech"], markets: ["base", "score", "hold", "perf", "cal", "tech"], context: ["base", "perf", "ind", "cyc", "tech"], world: ["base", "aff_macro", "aff_world"], exposures: ["base", "hold", "aff_trade", "aff_reg"] };
+  const BLOCKS = { core: ["base", "score", "hold", "val", "tech"], calls: ["base", "score", "perf", "val", "cal", "deb", "tech"], markets: ["base", "score", "hold", "perf", "cal", "tech"], context: ["base", "perf", "ind", "cyc", "tech"], world: ["base", "aff_macro", "aff_world"], exposures: ["base", "hold", "aff_trade", "aff_reg"],
+    money: ["base", "money"], world_macro: ["base", "aff_macro"], world_ind: ["base", "aff_macro"], world_events: ["base", "aff_world"], exp_trade: ["base", "hold", "aff_trade"], exp_rules: ["base", "hold", "aff_reg"] };
   const INTRO = {
     core: "You write part one of a six-part analysis of this fund; colleagues write the calls, the context and the exposures at the same time. Write ONLY: the verdict, the thesis, the benchmark view, strategy, valuation, quality, the peer view, risks, catalysts, watch, fit and your panel reads.",
     markets: "You write the markets part of a six-part analysis: the fund's returns, its risk profile and how it behaves in crises, its trend, Wall Street's view of its holdings, the news, the distributions and the earnings season, and your panel reads. Colleagues write the rest at the same time.",
@@ -334,6 +390,12 @@ Sizes: one entry for EVERY country TC, rule RL, item LI and outside holding O li
     context: "You write part three of a six-part analysis: what drives the fund, each industry row, the macro (with the fund's own measured sensitivities), each world event, its industries' cycle, and your panel reads. Colleagues write the rest at the same time.",
     world: "You write the macro and world-events part of a six-part analysis, the way the company page reads its industry's report: for this fund, every indicator its industries' macro reports read and every world situation their world-events reports follow, row by row, with the overall read of each, and your panel reads. Colleagues write the rest at the same time.",
     exposures: "You write the trade and regulation part of a six-part analysis, the way the company page reads its industry's report: for this fund, every country on its industries' trade maps, every rule in their rule books and every policy, litigation and deal item, row by row, with the overall read of each, the holdings the analysis can't see, and your panel reads. Colleagues write the rest at the same time.",
+    money: "You write the money-and-owners part of the analysis: through the fund's biggest holdings, what its companies do with their cash, dilution and debt, who is buying or selling them, and the holdings that stand out. Colleagues write the rest at the same time.",
+    world_macro: "You write the macro half of the macro and world-events part of a six-part analysis, the way the company page reads its industry's report: for this fund, every indicator its industries' macro reports read, row by row, with the overall read. A colleague writes the world events, and others the rest, at the same time.",
+    world_ind: "You write the second share of the macro indicator rows of a six-part analysis, the way the company page reads its industry's report: for this fund, the indicators named below, row by row. A colleague writes the overall macro read and the other indicator rows, and others the rest, at the same time.",
+    world_events: "You write the world-events half of the macro and world-events part of a six-part analysis, the way the company page reads its industry's report: for this fund, every world situation its industries' world-events reports follow, row by row, with the overall read. A colleague writes the macro, and others the rest, at the same time.",
+    exp_trade: "You write the trade half of the trade and regulation part of a six-part analysis, the way the company page reads its industry's report: for this fund, every country on its industries' trade maps, row by row, with the overall read, and the holdings the analysis can't see. A colleague writes the regulation, and others the rest, at the same time.",
+    exp_rules: "You write the regulation half of the trade and regulation part of a six-part analysis, the way the company page reads its industry's report: for this fund, every rule in its industries' rule books and every policy, litigation and deal item, row by row, with the overall read. A colleague writes the trade, and others the rest, at the same time.",
   };
   /** The prompt for one part ("core" | "calls" | "context" | "exposures"). dz: dossier(). */
   function partPrompt(fd, dz, part, today) {
@@ -352,7 +414,7 @@ ${BLOCKS[part].map((b) => dz.blocks[b]).filter(Boolean).join("\n\n")}
 ${indReadsBlock(fd, part)}
 
 Reply with ONLY this JSON:
-${SCHEMA[part]}`;
+${SCHEMA[part]}${(() => { const sh = (part === "world_macro" || part === "world_ind") && miShare(dz); return sh ? `\nWrite indicator rows ONLY for ${sh[part].join(", ")}${part === "world_macro" ? " (a colleague writes the other indicator rows)" : ""}; read every indicator for context.` : ""; })()}`;
   }
   /**
    * The outlook prompt: the company page's (one call on the finished write-up, the industries' outlooks, the fund's
@@ -366,7 +428,8 @@ ${SCHEMA[part]}`;
       ["bull", "base", "bear"].some((q) => k.scenarios?.[q]) ? `Scenarios (12M): ${["bull", "base", "bear"].filter((q) => k.scenarios?.[q]).map((q) => `${q} ${k.scenarios[q].probability ?? "?"}%: ${trim(k.scenarios[q].narrative, 160)}`).join("; ")}` : "",
       ...HZ.filter((h) => k.horizons?.[h]?.drivers).map((h) => `${h} drivers: ${trim(k.horizons[h].drivers, 260)}`),
       (c.risks || []).length ? `Risks: ${c.risks.slice(0, 5).map((r) => trim(r.risk, 120)).join("; ")}` : "", (c.catalysts || []).length ? `Catalysts: ${c.catalysts.slice(0, 5).map((y) => `${y.date} ${trim(y.event, 100)}`).join("; ")}` : "",
-      x.macro?.headline ? `Macro for it: ${x.macro.regime || ""}: ${trim(x.macro.headline, 240)}` : "", t.world?.macro_overall?.summary ? `Its industries' macro, weighted: ${t.world.macro_overall.regime || ""}: ${trim(t.world.macro_overall.summary, 360)}` : "", t.world?.world_overall?.summary ? `World events for it: ${trim(t.world.world_overall.summary, 360)}` : "", x.cycle?.summary ? `Its industries' cycle: ${x.cycle.phase || ""}: ${trim(x.cycle.summary, 300)}` : "",
+      x.macro?.headline ? `Macro for it: ${x.macro.regime || ""}: ${trim(x.macro.headline, 240)}` : "", t.world?.macro_overall?.summary ? `Its industries' macro, weighted: ${t.world.macro_overall.regime || ""}: ${trim(t.world.macro_overall.summary, 360)}` : "",
+      t.money?.capital?.summary ? `Money through its holdings (${t.money.capital.verdict || "?"}): ${trim(t.money.capital.summary, 300)}` : "", t.money?.owners?.summary ? `Who's trading its companies (${t.money.owners.flow || "?"}): ${trim(t.money.owners.summary, 300)}` : "", t.world?.world_overall?.summary ? `World events for it: ${trim(t.world.world_overall.summary, 360)}` : "", x.cycle?.summary ? `Its industries' cycle: ${x.cycle.phase || ""}: ${trim(x.cycle.summary, 300)}` : "",
       (k.debates || []).length ? `Debates: ${k.debates.map((d) => `${d.id} ${d.side}`).join(", ")}` : "", c.peers?.summary ? `Against its peers: ${c.peers.stance || ""}: ${trim(c.peers.summary, 260)}` : "", e.trade_overall?.summary ? `Trade for it: ${trim(e.trade_overall.summary, 300)}` : "", e.reg_overall?.summary ? `Regulation for it: ${trim(e.reg_overall.summary, 300)}` : ""].filter(Boolean).join("\n");
     const inds = (fd.cov?.industries || []).slice(0, 14).map((g) => { const ic = indCalls(fd.digests?.[lc(g.industry)]); return Object.keys(ic).length ? `${g.industry} (${pc(g.weight)} of the fund): ${HZ.filter((h) => ic[h]).map((h) => `${h} ${ic[h]}`).join(", ")}` : `${g.industry} (${pc(g.weight)}): no outlook (${g.status === "quant" ? "code-only" : "not covered"})`; }).join("\n");
     const W = windows(fd, today), pr = prior(fd);
@@ -398,6 +461,15 @@ ${O.MOVES_RULE(sym)}` : ""}
 Reply with ONLY this JSON (all four windows):
 ${O.schemaFor(FUND_INPUTS, pr ? O.withMoves(O.CALL) : O.CALL).replace("the lead's verdict", "the fund write-up's verdict")}`;
   }
+  /**
+   * The prompts one part is written with: itself, or its halves. The macro half carries the most rows, so with 10 or
+   * more indicators its rows are shared by two calls (the first also writes the overall read, so it takes fewer).
+   */
+  const miIds = (dz) => Object.keys(dz?.idx || {}).filter((k) => /^MI\d+$/.test(k)).sort((a, b) => a.slice(2) - b.slice(2));
+  const miShare = (dz) => { const ids = miIds(dz); if (ids.length < 10) return null; const k = Math.ceil(ids.length * 0.4); return { world_macro: ids.slice(0, k), world_ind: ids.slice(k) }; };
+  const jobsOf = (part, dz) => part === "world" && miShare(dz) ? ["world_macro", "world_ind", "world_events"] : SPLIT[part] || [part];
+  /** The halves' answers as the one part's answer (each writes different fields or different rows; rows and "reads" are merged). */
+  const mergeHalves = (outs) => { const o = {}; for (const x of outs) if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) o[k] = k === "reads" ? { ...(o.reads || {}), ...(v || {}) } : Array.isArray(v) && Array.isArray(o[k]) ? [...o[k], ...v] : v; return o; };
   /** The outlook's answer, cleaned and checked by the company page's code (the same levels, tally and checks). */
   const cleanOutlook = (raw, today, prior = null) => O.clean(raw, { today, inputs: FUND_INPUTS, prior });
 
@@ -465,6 +537,11 @@ ${O.schemaFor(FUND_INPUTS, pr ? O.withMoves(O.CALL) : O.CALL).replace("the lead'
         indicators: rows(o.indicators, (x) => ({ id: rowId(x), effect: en(x?.effect, ENUM.fac), relevance: en(x?.relevance, ENUM.lvl), vs_industries: en(x?.vs_industries, VS), why: t(x?.why, 500), hit: t(x?.hit, 300) }), "id"),
         world_overall: o.world_overall ? { summary: t(o.world_overall.summary, 1000), biggest: t(o.world_overall.biggest, 400), watch: wl(o.world_overall.watch) } : null,
         world: rows(o.world, (x) => ({ id: rowId(x), effect: en(x?.effect, ENUM.eff), magnitude: en(x?.magnitude, ENUM.lvl), vs_industries: en(x?.vs_industries, VS), channel: t(x?.channel, 300), scenario: t(x?.scenario, 300), watch: t(x?.watch, 200), why: t(x?.why, 500) }), "id"), reads: reads(o.reads) };
+    } else if (part === "money") {
+      const c = o.capital || {}, ow = o.owners || {};
+      w = { capital: { verdict: en(c.verdict, ["shareholder-friendly", "balanced", "weak"]), summary: t(c.summary, 900), cash_quality: t(c.cash_quality, 500), balance_sheet: t(c.balance_sheet, 500) },
+        owners: { flow: en(ow.flow, ["accumulating", "steady", "distributing"]), summary: t(ow.summary, 900), signal: t(ow.signal, 400) },
+        standouts: rows(o.standouts, (x) => ({ id: rowId(x), tone: en(x?.tone, ["good", "bad"]), why: t(x?.why, 400) }), "id").slice(0, 8), reads: reads(o.reads) };
     } else if (part === "exposures") {
       const wl = (a) => (Array.isArray(a) ? a : []).map((y) => t(y, 240)).filter(Boolean).slice(0, 5);
       w = { trade_overall: o.trade_overall ? { risk: en(o.trade_overall.risk, ENUM.risk), summary: t(o.trade_overall.summary, 900), biggest: t(o.trade_overall.biggest, 300), watch: wl(o.trade_overall.watch) } : null,
@@ -487,7 +564,7 @@ ${O.schemaFor(FUND_INPUTS, pr ? O.withMoves(O.CALL) : O.CALL).replace("the lead'
   /** Why the saved analysis is out of date: the step-3 rules, on the step-3 fingerprint. */
   const changes = (a, b) => P.changes(a, b);
 
-  const FundAn = { MAX_SIZE, PANEL_IND, IND_READ_LABEL, indReads, indReadsBlock, FUND_INPUTS, windows, prior, priorText, indCalls, outlookPrompt, cleanOutlook, provisional, streetLook, sentimentLook, holdings, concentration, extras, calendar, dossier, partPrompt, cleanPart, checks, changes, PANELS, PARTS: ["core", "calls", "markets", "context", "world", "exposures"], CALLV };
+  const FundAn = { MAX_SIZE, PANEL_IND, IND_READ_LABEL, indReads, indReadsBlock, FUND_INPUTS, windows, prior, priorText, indCalls, outlookPrompt, cleanOutlook, provisional, streetLook, sentimentLook, holdings, concentration, extras, calendar, dossier, partPrompt, cleanPart, checks, changes, PANELS, PARTS: ["core", "calls", "markets", "context", "world", "exposures", "money"], moneyFacts, SPLIT, SPLIT_OF, jobsOf, mergeHalves, CALLV };
   if (typeof module !== "undefined" && module.exports) module.exports = FundAn;
   else root.FundAn = FundAn;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -28,4 +28,30 @@ assert.strictEqual(t.headline, "Strong [A1]."); assert.strictEqual(t.thesis, "On
 const ck = C.checks(t, 92, 25);
 assert(Math.abs(ck.expected_return - (0.3 * (113 / 92 - 1) + 0.5 * (100 / 92 - 1) + 0.2 * (83 / 92 - 1))) < 1e-9, "expected return");
 assert(ck.issues.some((x) => /12M is slightly bearish/.test(x)), "a bearish call centered above zero is flagged");
+// money and owners: code's five-year table, the desk's part (reads the core material, with its table after the mark) and its cleaning
+{
+  const yr = (y, o) => ({ date: `${y}-12-31`, fiscalYear: String(y), ...o });
+  const d = { stmts: { annual: {
+      inc: [2021, 2022, 2023, 2024, 2025].map((y, i) => yr(y, { netIncome: 1000e6 + i * 100e6, epsDiluted: (1000 + i * 100) / (500 - i * 10) })),
+      bs: [2021, 2025].map((y, i) => yr(y, { netDebt: 2000e6 - i * 500e6, cashAndCashEquivalents: 300e6, totalDebt: 2300e6 - i * 500e6 })),
+      cf: [2021, 2022, 2023, 2024, 2025].map((y) => yr(y, { operatingCashFlow: 1500e6, capitalExpenditure: -300e6, freeCashFlow: 1200e6, stockBasedCompensation: 60e6, dividendsPaid: -400e6, commonStockRepurchased: -500e6 })) } },
+    own: { insiders: [{ date: "2026-10-01", name: "Jane Roe", title: "director", type: "P-Purchase", shares: 1000, price: 50 }, { date: "2026-09-01", name: "Joe Bloggs", title: "CEO", type: "S-Sale", shares: 2000, price: 55 }, { date: "2024-01-01", name: "Old", type: "S-Sale", shares: 1, price: 1 }],
+      holders: [{ name: "Vanguard", ownership: 8.1, chg: 2 }], eod: { inst: 71, insiders: 0.4 } },
+    rhist: [{ date: "2025-12-01", sb: 2, b: 10, h: 8, s: 1, ss: 0 }, { date: "2026-11-01", sb: 3, b: 12, h: 5, s: 0, ss: 0 }] };
+  const mf = C.moneyFacts(d, "2026-12-11");
+  assert.strictEqual(mf.rows.length, 5); assert.strictEqual(mf.tot.ocf, 7500e6);
+  assert.deepStrictEqual(mf.uses.map((u) => [u.k, Math.round(u.share * 100)]), [["capex", 20], ["dividends", 27], ["buybacks", 33], ["the rest (acquisitions, debt, cash)", 20]]);
+  assert(mf.sharesChg < 0, "the share count fell"); assert.deepStrictEqual([mf.insiders.buys, mf.insiders.sells, mf.insiders.bought, mf.insiders.sold], [1, 1, 50000, 110000]);
+  assert(/buybacks 2500M \(33%\)/.test(mf.text) && /1 buy worth 50K \(Jane Roe/.test(mf.text) && /Vanguard 8\.1% \(\+2%\)/.test(mf.text) && /12 buy \/ 8 hold \/ 1 sell → 2026-11-01 15 buy/.test(mf.text), mf.text);
+  assert.strictEqual(C.moneyFacts(null), null); assert.strictEqual(C.moneyFacts({ stmts: { annual: {} } }), null);
+  assert(C.PARTS.includes("money") && C.baseOf("money") === "core");
+  const cx = { today: "2026-12-11", sym: "TST", name: "Test", industry: "Tests", money: mf.text, industryDigest: {} };
+  const pm = C.thesisPrompt(cx, "money", { mark: "<<M>>" }), pc = C.thesisPrompt(cx, "core", { mark: "<<M>>" });
+  assert.strictEqual(pm.split("<<M>>")[0], pc.split("<<M>>")[0], "money shares core's cached material");
+  assert(pm.split("<<M>>")[1].includes("MONEY AND OWNERS (code") && !pc.includes("MONEY AND OWNERS (code") && pm.includes('"money": {"capital"') && /one of 9 parts/.test(pm));
+  const t2 = C.cleanThesis({ headline: "h", money: { capital: { verdict: "Balanced", summary: "Cash went back [A1] and to [Z9].", uses: [{ use: "buybacks", share: "33%", read: "Fair." }, { use: "magic", read: "x" }] }, owners: { flow: "accumulating", summary: "Insiders buy." }, governance: "Fine." } }, { A1: {} });
+  assert.strictEqual(t2.money.capital.verdict, "balanced"); assert.strictEqual(t2.money.capital.summary, "Cash went back [A1] and to."); assert.strictEqual(t2.money.capital.uses.length, 1); assert.strictEqual(t2.money.owners.flow, "accumulating");
+  assert.strictEqual(C.cleanThesis({ headline: "h" }, {}).money, null);
+  console.log("company money ok");
+}
 console.log("company tests passed");
