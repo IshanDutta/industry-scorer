@@ -304,7 +304,7 @@
     const rules = Object.values(rec?.regbooks || {}).flatMap((b) => (b?.book?.rules || []).map((r) => ({ name: String(r.name || "").slice(0, 140), body: String(b.body || "").slice(0, 80), severity: r.severity || "", status: r.status || "", bottom_line: String(r.bottom_line || "").slice(0, 220) })))
       .filter((r) => r.name && (r.severity === "critical" || r.severity === "high")).sort((x, y) => (SEV[x.severity] ?? 4) - (SEV[y.severity] ?? 4)).slice(0, 3);
     return {
-      v: 9, name: rec?.name || d.name, slug, sector: d.sector || null, saved_at: rec?.saved_at || d.updated_at || null, as_of: d.as_of || null, kind: rec?.agent?.result ? "full" : "quant",
+      v: 10, name: rec?.name || d.name, slug, sector: d.sector || null, saved_at: rec?.saved_at || d.updated_at || null, as_of: d.as_of || null, kind: rec?.agent?.result ? "full" : "quant",
       scores: row?.scores || scores || null, best: row?.best || null, opportunity: a.opportunity?.verdict || a.opportunity?.call || row?.opportunity || null, headline: String(a.headline || row?.headline || "").slice(0, 300),
       expected12: isNum(n(a.math?.expected_return)) ? n(a.math.expected_return) : isNum(n(row?.expected)) ? n(row.expected) : null,
       calls, lean: leanC, lean_date: a.outlook?.date || row?.outlook?.date || null, scen,
@@ -317,7 +317,10 @@
       priced: d.priced_in ? { implied_eps_growth: n(d.priced_in.implied_eps_growth), consensus_growth: n(d.priced_in.consensus_ntm_growth), verdict: d.priced_in.verdict || null } : null,
       base_up: d.history?.base_prob_up ? Object.fromEntries(HZ.map((h) => [h, n(d.history.base_prob_up[h])])) : null,
       cos: (d.constituents || []).map((c) => ({ symbol: c.symbol, name: String(c.name || "").slice(0, 60), rank: c.rank ?? null, w: n(c.weight), pe: n(c.pe), r1y: n(c.ret_1Y), r3m: n(c.ret_3M), div: n(c.div_yield),
-        opm: n(c.op_margin), g: n(c.rev_growth), beta: n(c.beta), next: c.next || null, beats: c.beats || null })),
+        opm: n(c.op_margin), g: n(c.rev_growth), beta: n(c.beta), next: c.next || null, beats: c.beats || null,
+        // money and owners (v10): share count change, stock pay / revenue, FCF margin, net debt / EBITDA, interest cover,
+        // insiders' buys and sales against normal, the change in institutional ownership, short interest, 90-day EPS revisions
+        sh: n(c.share_change), sbc: n(c.sbc_rev), fcf: n(c.fcf_margin), nd: n(c.nd_ebitda), ic: n(c.int_cover), ib: n(c.insider_buys), isn: n(c.insider_sales_vs_norm), oc: n(c.own_change_pp), sp: n(c.short_pct), rv: n(c.rev90) })),
       events: (rec?.agent?.calendar?.events || []).filter((e) => e?.title && e.dates?.[0]).sort((x, y) => (SEV[x.importance] ?? 3) - (SEV[y.importance] ?? 3)).slice(0, 8)
         .map((e) => ({ date: e.dates[0], title: String(e.title).slice(0, 120), importance: e.importance || "", section: e.section || "", detail: String(e.detail || "").slice(0, 200) })),
       // Each panel's read in the industry's own report, short: what a fund page shows under its own read of the same panel.

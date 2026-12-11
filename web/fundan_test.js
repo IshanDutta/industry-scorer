@@ -90,7 +90,7 @@ console.log("fundan tests passed", JSON.stringify({ top10: +conc.top10.toFixed(3
 console.log("fundan ok (phases 3-4)");
 // fleshed-out reads: a note per panel (text, findings, what it means, what to watch); a fifth analyst on the markets
 {
-  assert.deepStrictEqual(A.PARTS, ["core", "calls", "markets", "context", "world", "exposures"]);
+  assert.deepStrictEqual(A.PARTS, ["core", "calls", "markets", "context", "world", "exposures", "money"]);
   const keys = Object.values(A.PANELS).flatMap((x) => Object.keys(x));
   for (const k of ["industries", "income", "coverage", "calendar", "plan", "times", "stress", "tech", "dist", "look"]) assert(keys.includes(k), "a read for " + k);
   for (const k of ["valuation", "risk", "perf", "street", "news", "world", "trade", "regulation", "macro_ind", "score"]) assert(!keys.includes(k), "no second read where a field already covers " + k);
@@ -137,6 +137,17 @@ console.log("fundan ok (phases 3-4)");
   const pm = A.partPrompt(fd4, dz10, "world_macro", "2026-11-09"), pi = A.partPrompt(fd4, dz10, "world_ind", "2026-11-09");
   assert(/ONLY for MI1, MI2, MI3, MI4, MI5 \(/.test(pm) && /ONLY for MI6, MI7, MI8, MI9, MI10, MI11, MI12;/.test(pi) && pi.includes('"indicators"') && !pi.includes('"macro_overall"'), "macro rows shared");
   const rowsM = A.mergeHalves([{ indicators: [{ id: "MI1" }] }, { indicators: [{ id: "MI6" }] }]).indicators.map((x) => x.id); assert.deepStrictEqual(rowsM, ["MI1", "MI6"]);
+  // money and owners through the holdings: weighted figures, the part's prompt and its cleaning
+  const fdm = { ...fd4, hold: [{ ticker: "AAA", name: "A", weight: 0.3, inTop50: true, div: 0.02, sh: -0.03, sbc: 0.01, fcf: 0.2, nd: 1, ic: 400, ib: 2, isn: 0.5, oc: 1, sp: 0.02, rv: 0.05 },
+    { ticker: "BBB", name: "B", weight: 0.1, inTop50: true, div: 0.04, sh: 0.02, sbc: 0.03, fcf: 0.1, nd: 4, ic: 3, ib: 0, isn: 2, oc: -1, sp: 0.06, rv: -0.05 }, { ticker: "CCC", name: "C", weight: 0.2, inTop50: false }] };
+  const mfx = A.moneyFacts(fdm);
+  assert(Math.abs(mfx.agg.div.v - 0.025) < 1e-9 && Math.abs(mfx.agg.buyback.v - 0.0175) < 1e-9 && Math.abs(mfx.agg.ic.v - (0.75 * 50 + 0.25 * 3)) < 1e-9, "weighted, capped");
+  assert(Math.abs(mfx.agg.buying.v - 0.75) < 1e-9 && Math.abs(mfx.agg.heavy_selling.v - 0.25) < 1e-9 && Math.abs(mfx.agg.stretched.v - 0.25) < 1e-9 && Math.abs(mfx.cover - 0.4) < 1e-9);
+  assert.strictEqual(A.moneyFacts({ hold: [{ ticker: "X", weight: 1, inTop50: true }] }), null, "no figures (an older digest): no part");
+  const dzm = A.dossier(fdm, "2026-11-09"); assert(/MONEY AND OWNERS THROUGH ITS HOLDINGS/.test(dzm.blocks.money) && /shareholder yield about 4\.25%/.test(dzm.blocks.money), dzm.blocks.money);
+  const pmo = A.partPrompt(fdm, dzm, "money", "2026-11-09"); assert(pmo.includes('"standouts"') && pmo.includes("MONEY AND OWNERS THROUGH") && !pmo.includes("## THE BIGGEST HOLDINGS"));
+  const cm = A.cleanPart("money", { capital: { verdict: "Balanced", summary: "s [H1]" }, owners: { flow: "accumulating", summary: "o" }, standouts: [{ id: "H1", tone: "good", why: "w" }, { id: "Q9", why: "x" }] }, dzm.idx);
+  assert(cm.w.capital.verdict === "balanced" && cm.w.owners.flow === "accumulating" && cm.w.standouts.length === 1, JSON.stringify(cm.w));
   console.log("fundan ok (halves)", Object.values(ph).map((x) => x.length).join(" "));
 }
 // plans never put more than 15% of a portfolio in one fund; the fit carries its comparison with the benchmark

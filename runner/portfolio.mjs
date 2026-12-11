@@ -96,9 +96,10 @@ async function main() {
   await page.exposeFunction("__job_spent", () => Math.round((sampler.usage.usd - sampler.usdAtStart) * 10000) / 10000);
   await page.exposeFunction("__job_mcp_list", async (server) => { try { return { value: await mcp.listTools(server) }; } catch (e) { return { error: e }; } });
   await page.exposeFunction("__job_mcp_call", async (server, tool, input) => { try { return { value: await mcp.callTool(server, tool, input) }; } catch (e) { return { error: e }; } });
-  // A comparison's data calls are few and wanted at once: FMP's pace there is 120 ms between calls (500 a minute), with
-  // retries on a rate limit; JOB_FMP_GAP_MS overrides it (raise it for a small FMP plan).
-  const job = { industries: 4, pool: 4, bodies: 4, fmpGapMs: Number(env.JOB_FMP_GAP_MS || (req.kind === "compare" ? 120 : 230)) };
+  // A comparison's, company's or fund's data calls are few (about 80-130) and wanted at once: FMP's pace there is 120 ms
+  // between calls (500 a minute), with retries on a rate limit; a portfolio keeps 230 ms. JOB_FMP_GAP_MS overrides it
+  // (raise it for a small FMP plan).
+  const job = { industries: 4, pool: 4, bodies: 4, fmpGapMs: Number(env.JOB_FMP_GAP_MS || (["compare", "company", "fund"].includes(req.kind) ? 120 : 230)) };
   await page.addInitScript(`window.__JOB_CFG__ = ${JSON.stringify({ job })};\n` + readFileSync(join(here, "lib/shim.js"), "utf8"));
   const html = readFileSync(resolve(here, "../web/industry-scorer.html"), "utf8"), pagePath = join(outDir, "industry-scorer-job.html");
   writeFileSync(pagePath, "<!doctype html><html><head><meta charset=utf8><meta name=viewport content='width=device-width,initial-scale=1'></head><body>" + html + "</body></html>");
