@@ -70,6 +70,8 @@ ok(code === 0, `the job exits 0 (got ${code})`);
 const f = join(out, "portfolio.json.gz");
 if (existsSync(f)) { const r = JSON.parse(gunzipSync(readFileSync(f)).toString());
   if (process.env.KEEP) writeFileSync(process.env.KEEP, readFileSync(f));
+  // PROMPTS=<file> (FULL_PROMPTS=1 for whole prompts): every prompt, to prove a change leaves the analysis alone.
+  if (process.env.PROMPTS) writeFileSync(process.env.PROMPTS, JSON.stringify(fa.stats.prompts || []));
   ok(r.kind === KIND && r.sym === SYM && !!r.at, `the result says what it is (${r.kind} ${r.sym} at ${r.at})`);
   if (KIND === "company") { ok(!!r.rec?.thesis?.headline, "the company's analysis is there: " + (r.rec?.thesis?.headline || "").slice(0, 60)); ok(r.rec?.industry === cos[SYM]?.industry, `built on its industry run (${r.rec?.industry})`); }
   else if (r.rec?.bond) { ok(!!r.rec.w?.headline && Object.keys(r.rec.w.calls || {}).length === 4, "the bond fund's analysis and its four calls are there: " + r.rec.w?.headline);
