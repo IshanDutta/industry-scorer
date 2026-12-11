@@ -10324,8 +10324,24 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       else { const fd = ghOpen(kind, sym); if (fd) { if (rec.bond) fd.bondFull = rec; else { fd.full = rec; fd.fullWhy = []; } fd.fullErr = null; fd.ghRun = null; renderFund(); } }
     } catch (e) { const o = ghOpen(kind, sym), why = "GitHub's result couldn't be read: " + (e?.message || e); if (o) { if (kind === "company") o.thesisErr = why; else o.fullErr = why; } }
   }
+  /**
+   * A finished request is also caught by reading it again: every 15 seconds while the open company or fund waits on
+   * GitHub, and whenever the page comes back to the front. A phone can drop the live listener while the page is in the
+   * background, which left a finished analysis showing "running" until the page was reloaded.
+   */
+  async function ghPoll() {
+    const db = await outlookDb().catch(() => null); if (!db) return;
+    for (const [kind, o] of [["company", S.co], ["fund", S.fund]]) {
+      if (!o?.ghRun) continue; const id = ghId(kind, o.sym);
+      try { const d = await db.doc("pfjobs/" + id).get(), x = d?.exists ? d.data() : null; if (!x) continue; (S.ghJobs ||= {})[id] = x;
+        if (x.state === "done" && x.path && (S.ghApplied ||= {})[id] !== x.path + "@" + x.done_at) await ghApply(kind, o.sym, x);
+        ghMark(kind, o.sym); ghRender(kind); } catch (e) { console.warn("GitHub request check", e); }
+    }
+  }
   /** While a request runs, ask the task to fetch it 12 minutes in and every 10 minutes after (as for portfolios). */
   function ghTimer() {
+    if (!S.ghPollT) { S.ghPollT = setInterval(() => { if (S.co?.ghRun || S.fund?.ghRun) ghPoll(); }, 15000);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && (S.co?.ghRun || S.fund?.ghRun)) ghPoll(); }); }
     if (S.ghTimer) return;
     S.ghTimer = setInterval(() => { if (!S.mcp || !PF_TRIGGER) return; const now = Date.now();
       for (const [id, x] of Object.entries(S.ghJobs || {})) { if (x?.state !== "running") continue; const st = Date.parse(x.started_at || x.requested_at || 0);
@@ -10339,7 +10355,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   function ghNotice(kind, o) {
     const x = o?.ghRun; if (!x) return "";
     const m = Math.max(0, Math.round((Date.now() - Date.parse(x.started_at || x.requested_at || Date.now())) / 60000));
-    return `<div class="notice info"><span><b>Analyzing ${esc(o.sym)} on GitHub</b>: ${x.state === "queued" ? "starting the run" : `running, ${m} min so far`} (usually 10-20 minutes, on your API key). The analysis and the 1M-12M calls appear here by themselves when it's done, even if you leave this page.${x.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch the run</a>` : ""}</span>${x.state === "running" && m >= 8 ? `<button class="sm" data-gh-fetch="${esc(kind)}:${esc(o.sym)}">Check now</button>` : ""}</div>`;
+    return `<div class="notice info"><span><b>Analyzing ${esc(o.sym)} on GitHub</b>: ${x.state === "queued" ? "starting the run" : `running, ${m} min so far`} (usually about 3 minutes, on your API key). The analysis and the 1M-12M calls appear here by themselves when it's done, even if you leave this page.${x.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch the run</a>` : ""}</span>${x.state === "running" && m >= 8 ? `<button class="sm" data-gh-fetch="${esc(kind)}:${esc(o.sym)}">Check now</button>` : ""}</div>`;
   }
   /** Company: the analysis on GitHub when it can, else here. A request already running is joined, not repeated. */
   async function coWriteAuto(co, { force = false } = {}) {
