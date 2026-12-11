@@ -512,12 +512,27 @@ ${(L.debates || []).map((d) => `[${d.id}] ${d.question} BULL: ${d.bull} BEAR: ${
  "plans": {"income": {"size_pct": 0, "entry": "price or condition to buy", "stop": 0, "hedge": "how to hedge, if at all", "review": "when to revisit"}, "conservative": {...}, "growth": {...}, "aggressive": {...}},
  "change_mind": ["what would change this company's call, with a level or a date"]`,
   };
+  // Each lens field holds several top-level entries ("macro", "world", ...); split so a part can write some of them.
+  const LENS = {};
+  for (const k of ["lens", "lens_exp", "lens_core"]) for (const e of FIELDS[k].split(/,\n (?=")/)) { const m = /^"([a-z_]+)"/.exec(e.trim()); if (m) LENS[m[1]] = e.trim(); }
+  /**
+   * The write-up in eight parts written at the same time, each small enough to finish in about a minute. Two parts that
+   * share a base read the same material (BASE), so the second reads the first's cached prompt; only the fields differ.
+   * Each "L:" key is one lens entry.
+   */
   const PART = {
-    core: ["headline", "verdict", "thesis", "vs_industry", "valuation", "street", "moat", "management", "quality", "risks", "catalysts", "watch", "fit", "reads", "confidence"],
-    calls: ["scenarios", "lens_core", "reads_calls"],
-    context: ["drivers", "lens", "reads_more"],
-    exposures: ["lens_exp"],
+    core: ["headline", "verdict", "thesis", "vs_industry", "watch", "fit", "confidence"],
+    deep: ["valuation", "street", "moat", "management", "quality", "risks", "catalysts", "reads"],
+    calls: ["scenarios", "L:kpis", "L:chain", "L:cycle", "L:dimensions", "L:plans", "L:change_mind", "reads_calls"],
+    calendar: ["L:calendar"],
+    context: ["drivers", "L:segments", "L:ind_scenarios", "L:debates", "reads_more"],
+    macro: ["L:macro", "L:world"],
+    exposures: ["L:trade_overall", "L:trade", "L:regions"],
+    regulation: ["L:reg_overall", "L:regulation", "L:reg_items"],
   };
+  const BASE = { deep: "core", calendar: "calls", macro: "context", regulation: "exposures" };
+  const baseOf = (part) => BASE[part] || part;
+  const PARTS = Object.keys(PART);
   /**
    * Each part gets only the industry material it writes from (the same material as before, minus what it doesn't use):
    * the industry's panel reads for its own panels, and the parts of the industry digest its fields draw on.
@@ -545,15 +560,25 @@ ${(L.debates || []).map((d) => `[${d.id}] ${d.question} BULL: ${d.bull} BEAR: ${
     let on = false; // a panel's text can run over several lines: continuation lines follow their panel
     return String(text || "").split("\n").filter((ln) => { const m = /^\[([a-z]+)\] /.exec(ln); if (m) on = keep.has(m[1]); return on; }).join("\n");
   }
+  const PART_INTRO = {
+    core: "the verdict, the thesis, how it compares with its industry, what to watch and who it suits",
+    deep: "valuation, Wall Street, the moat, management, quality, the risks and catalysts, and the read for each of your panels (THE INDUSTRY'S READ, PANEL BY PANEL)",
+    calls: "the 12-month scenarios, plus the KPI, chain, cycle, dimension and plan rows for THE INDUSTRY REPORT'S ROWS, and the read for each of your panels",
+    calendar: "the dated calendar: one row for EVERY calendar ID in THE INDUSTRY REPORT'S ROWS",
+    context: "the industry drivers, the segments, the industry's scenarios and debates for THE INDUSTRY REPORT'S ROWS, and the read for each of your panels",
+    macro: "the macro (its regime, the channels and EVERY indicator ID) and EVERY world-event ID in THE INDUSTRY REPORT'S ROWS",
+    exposures: "trade: the overall read and EVERY trade country and region ID in the industry's trade map",
+    regulation: "regulation: the overall read and EVERY rule and policy, litigation or deal ID in the industry's rule books",
+  };
   function schemaFor(part) {
     const keys = PART[part] || Object.keys(FIELDS).filter((k) => !["lens", "lens_core", "lens_exp", "reads", "reads_more", "reads_calls"].includes(k));
-    const intro = part === "core" ? "This is part one of a four-part write-up; colleagues write the scenarios and the 1M-12M calls, and go through the industry report row by row, at the same time. Write ONLY the fields below: the verdict, the thesis, the street view, fit and the panel reads.\n"
-      : part === "calls" ? "This is part two of a four-part write-up: the 12-month scenarios, plus the KPI, chain, calendar, plan and dimension rows for your half of THE INDUSTRY REPORT'S ROWS (a colleague makes the 1M-12M calls at the same time). Write ONLY the fields below.\n"
-      : part === "exposures" ? "This is part four of a four-part write-up: trade and regulation. Colleagues write the verdict, thesis, calls and the rest of the rows at the same time. Write ONLY the fields below: take the industry's trade and regulation reports row by row (THE INDUSTRY'S TRADE AND REGULATION REPORTS) and say what each means for this company specifically, with sizes, more or less than for the industry and why, using its regions, segments, plants, customers, filings and numbers.\n"
-      : part === "context" ? "This is part three of a four-part write-up; colleagues write the verdict, thesis, scenarios, 1M-12M calls, risks and catalysts at the same time. Write ONLY the fields below: take the industry report's rows (THE INDUSTRY REPORT'S ROWS) one by one and say what each means for this company specifically, more or less than for the industry and why, using its business mix, regions and numbers.\n" : "";
-    const sizes = part === "exposures" ? "\nSizes: one entry for EVERY trade country, region, rule and policy/litigation/deal ID listed; 2-6 timeline steps; keep each why to one or two sentences and give sizes where the data allows (say estimate)." : part === "core" ? "\nSizes: 4-7 risks, 3-6 catalysts, 3-5 watch items, 3-5 street differences; our_target is your probability-weighted 12-month price; a read for EVERY panel in reads, each set against THE INDUSTRY'S READ, PANEL BY PANEL."
-      : part === "calls" ? "\nSizes: one entry for EVERY KPI, chain partner and calendar ID listed (one sentence each); plans use the price levels given (stops are prices); 3-5 change_mind triggers; a read for EVERY panel in reads_calls." : part === "context" ? "\nSizes: 5-8 drivers; one entry for EVERY macro indicator, world situation (deep dives and tracked ones) and product line ID listed (keep each why to one or two sentences); a read for EVERY panel in reads_more, each set against THE INDUSTRY'S READ, PANEL BY PANEL." : "\nSizes: 5-8 drivers, 2-6 entries in each exposure list (empty if none), 4-7 risks, 3-6 catalysts, 3-5 watch items.";
-    return `${intro}Reply with ONLY this JSON:\n{${keys.map((k) => FIELDS[k]).join(",\n ")}}${sizes}`;
+    const intro = PART[part] ? `This is one of eight parts of the write-up, written at the same time by colleagues with the same material (the others write the rest). Write ONLY the fields below: ${PART_INTRO[part]}. ` : "";
+    const bp = baseOf(part);
+    const sizes = bp === "exposures" ? "\nSizes: one entry for EVERY ID listed for your fields; 2-6 timeline steps; keep each why to one or two sentences and give sizes where the data allows (say estimate)."
+      : bp === "calls" ? "\nSizes: one entry for EVERY ID listed for your fields (one sentence each); plans use the price levels given (stops are prices); 3-5 change_mind triggers; a read for EVERY panel in reads_calls."
+      : bp === "context" ? "\nSizes: one entry for EVERY ID listed for your fields; drivers 4-6; keep each why to one or two sentences."
+      : "";
+    return `${intro}Reply with ONLY this JSON:\n{${keys.map((k) => (k.startsWith("L:") ? LENS[k.slice(2)] : FIELDS[k])).join(",\n ")}}${sizes}`;
   }
   /** The company's own data, as the write-up and the outlook show it. */
   function companyBlock(ctx) {
@@ -578,7 +603,8 @@ Closest peers in the industry: ${(ctx.closest || []).map((c) => `${c.symbol} (${
    *       geo (geoMap), seg (segMap), segments: {product, geo}, quarters, mentions (with A-IDs), news (with N/P-IDs), transcript ({id, text}),
    *       risk: {beta, alpha, vol}, industryDigest: {lead, kpi, macro, world, trade, regverdict, books}}
    */
-  function thesisPrompt(ctx, part = null) {
+  function thesisPrompt(ctx, part0 = null, { mark = "" } = {}) {
+    const part = part0 ? baseOf(part0) : null; // the material: the same for two parts that share a base
     const J = (x) => JSON.stringify(x);
     const pc = (x, d = 1) => (isNum(x) ? `${(x * 100).toFixed(d)}%` : "n/a"), fx = (x, d = 1) => (isNum(x) ? x.toFixed(d) : "n/a");
     const D = ctx.industryDigest || {};
@@ -613,7 +639,7 @@ ${Calls.rules(ctx.sym)}
 - Street: compare your view with the sell-side consensus given above (ratings, average target and range, how targets moved, FY estimates, recent rating changes). Agree only if your scenarios land near the consensus target and your EPS view matches; otherwise say where you differ (estimates, margins, the multiple, catalysts, risks) and why.
 - "expected_move" is the LIKELY range: the middle half of outcomes, centered on your expected return for the window. Its half-width should be about two-thirds of the stock's one-sigma move for that window, never more${ctx.sigmas ? ` (one-sigma moves from ${ctx.sym}'s own volatility: ${Object.entries(ctx.sigmas).map(([h, v]) => `${h} ±${v}%`).join(", ")})` : ""}. A narrow, well-reasoned range is the point; don't widen it to cover every outcome.
 
-${schemaFor(part)}`;
+${mark}${schemaFor(part0)}`;
   }
 
   /** Keep only citations that exist; cut lengths; normalize enums. */
@@ -706,7 +732,7 @@ ${schemaFor(part)}`;
     return { issues, scenarios: rows, expected_return: exp, upside: up, downside: down };
   }
 
-  const Company = { METRICS, pctRank, peerTable, closestPeers, nameCore, mentions, geoMap, segMap, quality, impliedGrowth, lean, thesisPrompt, companyBlock, cleanThesis, checks, fitRanges, holdCalls, SECTION, PART, PANELS_FOR, DIG_FOR, panelsFor, lensInputs, lensBlock, cleanLens, READS, SECS, calendarYear };
+  const Company = { METRICS, pctRank, peerTable, closestPeers, nameCore, mentions, geoMap, segMap, quality, impliedGrowth, lean, thesisPrompt, companyBlock, cleanThesis, checks, fitRanges, holdCalls, SECTION, PART, PARTS, LENS, baseOf, PANELS_FOR, DIG_FOR, panelsFor, lensInputs, lensBlock, cleanLens, READS, SECS, calendarYear };
   if (typeof module !== "undefined" && module.exports) module.exports = Company;
   else root.Company = Company;
 })(typeof window !== "undefined" ? window : globalThis);
