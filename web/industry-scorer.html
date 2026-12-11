@@ -759,6 +759,32 @@ a.btnlink:hover { border-color: var(--accent); }
 .struck { text-decoration: line-through; opacity: .7; }
 .verdict-card { border-left-color: var(--gD); }
 .lean-card { border-left-width: 4px; border-left-color: var(--accent); }
+/* Why this call: the path from code's starting point to the call (waterfall), then what decided it (ranked). */
+.why-call { display: grid; gap: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.why-call .why-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.why-call .why-tabs button { font: 600 12px var(--body); padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: inherit; cursor: pointer; }
+.why-call .why-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--bg, #0b1f22); border-color: var(--accent); }
+.why-pane[hidden] { display: none; }
+.wf { display: grid; gap: 4px; }
+.wf-row { display: grid; grid-template-columns: minmax(0, 38%) 1fr 52px; gap: 10px; align-items: center; min-height: 26px; }
+.wf-row .wf-l { font-size: 12.5px; line-height: 1.3; overflow-wrap: anywhere; }
+.wf-row .wf-l .src { display: inline-block; font: 600 10px var(--body); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.wf-track { position: relative; height: 16px; border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--neg) 7%, transparent) 50%, color-mix(in srgb, var(--pos) 7%, transparent) 50%); }
+.wf-track .zero { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--line); }
+.wf-track .band { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--line) 70%, transparent); }
+.wf-track .seg { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; }
+.wf-track .seg.pos { background: var(--pos); } .wf-track .seg.neg { background: var(--neg); } .wf-track .seg.end { top: 0; bottom: 0; outline: 2px solid var(--accent); outline-offset: 1px; }
+.wf-row .wf-v { font: 600 12px var(--mono); text-align: right; }
+.wf-row.total .wf-l { font-weight: 700; }
+.wf-axis { display: grid; grid-template-columns: minmax(0, 38%) 1fr 52px; gap: 10px; font-size: 10.5px; color: var(--muted); }
+.wf-axis div:nth-child(2) { display: flex; justify-content: space-between; }
+.why-list { display: grid; gap: 8px; }
+.why-item { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.why-item .amt { font: 700 15px var(--mono); }
+.why-item .share { height: 4px; border-radius: 2px; background: var(--line); margin-top: 4px; overflow: hidden; }
+.why-item .share i { display: block; height: 100%; }
+.why-item .who { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+@media (max-width: 560px) { .wf-row, .wf-axis { grid-template-columns: 1fr 44px; gap: 2px 8px; } .wf-row .wf-l { grid-column: 1 / -1; } .wf-axis div:first-child { display: none; } .wf-row { min-height: 0; margin-bottom: 4px; } }
 .lean-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .lean-h { border: 1px solid var(--line); border-top: 3px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; }
 .lean-h.pos { border-top-color: var(--pos); } .lean-h.neg { border-top-color: var(--neg); }
@@ -10622,6 +10648,9 @@ Reply with ONLY this JSON:
   const CALL = `{"call": "${LEVELS.join(" | ")}", "why": "3-4 sentences: where it goes over this window and the two or three things that decide it, with the specific numbers", "for": ["2-3 short reasons on the call's side"], "against": ["the case against: 1-2 short reasons, and why they lose"], "flips_it": "one measurable, dated condition that would flip this call"}`;
   // An industry's calls are written out in full: the reasoning, every reason on each side, and what to watch, with numbers and dates.
   const CALL_FULL = `{"call": "${LEVELS.join(" | ")}", "why": "a full paragraph of 6-9 sentences: where it goes over this window and roughly how far (the range), the three to five things that decide it, each with its number, date and source ID, how they interact, and what the history and the statistical model say for this window", "for": ["4-6 reasons on the call's side, each a full sentence with its number, date or source ID"], "against": ["2-4 reasons against, each a full sentence, and why each loses (or what would make it win)"], "watch": ["3-5 dated things to watch in this window, each: the date, what to look for, and what it would mean for this call"], "flips_it": "one or two measurable, dated conditions that would flip this call"}`;
+  // A company's or fund's call also says how it got there from code's starting point: the moves, each tied to one component.
+  const MOVES = `, "moves": [{"input": "the component (one of the keys above)", "move": "+1 | +0.5 | -0.5 | -1 (notches from the starting point)", "why": "one short sentence with the number"}]`;
+  const withMoves = (call) => call.replace(/}$/, MOVES + "}");
   const schemaFor = (inputs, call = CALL) => `{"headline": "one sentence: where it's going and why",
  "evidence": [{"input": "${inputs.map(([k]) => k).join(" | ")}", "points": "up | down | mixed", "weight": 1, "why": "one sentence with the number that matters"}],
  "calls": {"1M": ${call}, "3M": {...}, "6M": {...}, "12M": {...}},
@@ -10635,6 +10664,13 @@ Reply with ONLY this JSON:
 - For each call, put the strongest case against it in "against" and say why it loses. Square the calls with the history and the statistical model; where you go against them, say why.
 - Plain words, specific numbers, no hedging filler.`;
 
+  /** How each call gets from code's starting point to the analyst's own: the moves, which must add up. */
+  const MOVES_RULE = (who) => `- For each window, list the "moves" that take code's starting point to your call: each names ONE component (its key), how far it moves ${who} (+1 or -1 notch, or +0.5 / -0.5 for a nudge) and why in one short sentence with the number. At most 6 moves a window. They must add up: the starting score plus your moves gives your call (a score of 2.5 or more is "strongly", 1.5 to 2.5 plain "bullish"/"bearish", under 1.5 "slightly"; minus for bearish). Keep the starting point and the list is empty. This is how the reader sees what decided each call, so name the components that really did.`;
+  /** The score a list of moves lands on, from a starting score; and the call it gives. */
+  function landed(start, moves) {
+    const s = Math.round(((Number(start) || 0) + (moves || []).reduce((a, m) => a + (Number(m.move) || 0), 0)) * 100) / 100, m = Math.abs(s);
+    return { score: s, call: s === 0 ? null : `${m < 1.5 ? "slightly " : m >= 2.5 ? "strongly " : ""}${s > 0 ? "bullish" : "bearish"}` };
+  }
   /** The industry's prompt: the digest, one call. */
   function prompt(name, today, dig) {
     return `You are the head of research for the US-listed "${name}" industry. Today is ${today}. Your team's work, every component cut to its conclusions, is below. Use ALL of it to say WHERE THE INDUSTRY IS GOING over the next month, 3 months, 6 months and 12 months, and why.
@@ -10674,10 +10710,11 @@ ${(c.news || []).length ? `\n## RECENT NEWS\n${c.news.slice(0, 12).map((x) => `$
 
 ${RULES(c.sym, CO_INPUTS)}
 - Start from the industry's outlook, then say where ${c.sym} departs from it and why.${c.prior ? `
-- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").` : ""}
+- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").
+${MOVES_RULE(c.sym)}` : ""}
 
 Reply with ONLY this JSON (all four windows):
-${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdict")}`;
+${schemaFor(CO_INPUTS, c.prior ? withMoves(CALL) : CALL).replace("the lead's verdict", "the industry lead's verdict")}`;
   }
 
   /** Tally the evidence: +1 up, -1 down, 0 mixed, times its weight. score in [-1, 1]. */
@@ -10698,9 +10735,18 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
     if (HZ.some((h) => !out.calls[h])) iss.push(`No call for ${HZ.filter((h) => !out.calls[h]).join(", ")}.`);
     return iss;
   }
+  /** The moves from code's starting point must land on the call (only where there's a starting point). Not a reason to
+   * send the calls back on its own (that would cost a second call and a minute): the page shows where they land. */
+  function moveChecks(out) {
+    const iss = [];
+    for (const h of HZ) { const c = out.calls[h], st = out.start?.[h]; if (!c || !isNum(st)) continue;
+      const L = landed(st, c.moves);
+      if (L.call !== c.call) iss.push(`${h}: the starting score ${st > 0 ? "+" : ""}${st} plus the moves listed (${(c.moves || []).map((m) => `${m.input} ${m.move > 0 ? "+" : ""}${m.move}`).join(", ") || "none"}) gives ${L.score > 0 ? "+" : ""}${L.score} (${L.call || "no call"}), but the call is ${c.call}: fix the moves or the call.`); }
+    return iss;
+  }
 
   /** Clean the answer; add the tally and code's checks. */
-  function clean(raw, { today = "", inputs = INPUTS } = {}) {
+  function clean(raw, { today = "", inputs = INPUTS, prior = null } = {}) {
     const trim = (s) => String(s ?? "").replace(/\s+/g, " ").trim(); // saved text is kept whole
 
     if (!raw || typeof raw !== "object") return null;
@@ -10708,7 +10754,9 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
     const list = (a, n, k) => (Array.isArray(a) ? a : a ? [a] : []).slice(0, n).map((x) => trim(x, k)).filter(Boolean);
     const calls = {};
     for (const h of HZ) { const c = raw.calls?.[h] || raw.calls?.[h.toLowerCase()]; const l = level(c?.call); if (!l) continue;
-      calls[h] = { call: l, why: trim(c.why, 1000), for: list(c.for, 6, 240), against: list(c.against, 4, 280), ...(c.watch ? { watch: list(c.watch, 5, 300) } : {}), flips_it: trim(c.flips_it, 260) }; }
+      calls[h] = { call: l, why: trim(c.why, 1000), for: list(c.for, 6, 240), against: list(c.against, 4, 280), ...(c.watch ? { watch: list(c.watch, 5, 300) } : {}), flips_it: trim(c.flips_it, 260) };
+      if (Array.isArray(c.moves)) calls[h].moves = c.moves.slice(0, 8).map((m) => { const k = keyOf(m?.input, inputs), v = Math.max(-2, Math.min(2, Math.round((parseFloat(String(m?.move ?? "").replace(/[^0-9.+-]/g, "")) || 0) * 2) / 2));
+        return k && v ? { input: k, label: IL[k], move: v, why: trim(m?.why, 300) } : null; }).filter(Boolean); }
     if (!Object.keys(calls).length) return null;
     const seen = new Set(), evidence = [];
     for (const e of Array.isArray(raw.evidence) ? raw.evidence : []) {
@@ -10719,7 +10767,11 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
     evidence.sort((a, b) => IK.indexOf(a.input) - IK.indexOf(b.input));
     const out = { v: 3, date: today, headline: trim(raw.headline, 300), calls, evidence, tally: tally(evidence), missing: IK.filter((k) => !seen.has(k)),
       verdict: { agrees: raw.verdict?.agrees !== false && lc(raw.verdict?.agrees) !== "false", why: trim(raw.verdict?.why, 400) } };
+    // Code's starting point, kept with the calls so the page can show the whole path: its score and its parts, per window.
+    if (prior) { out.start = {}; out.start_parts = {};
+      for (const h of HZ) if (prior[h] && isNum(prior[h].score)) { out.start[h] = prior[h].score; out.start_parts[h] = (prior[h].parts || []).map((p) => ({ label: trim(p.label, 200), adj: p.adj, ...(p.items ? { items: p.items } : {}) })); } }
     out.checks = checks(out);
+    const mi = moveChecks(out); if (mi.length) out.move_checks = mi;
     if (out.missing.length > 4) out.checks.push(`${out.missing.length} components weren't weighed: ${out.missing.map((k) => IL[k]).join(", ")}.`);
     out.consistent = !out.checks.length;
     return out;
@@ -10728,13 +10780,14 @@ ${schemaFor(CO_INPUTS).replace("the lead's verdict", "the industry lead's verdic
   /** Only when code finds a contradiction: one small fix (the answer and the findings; no digest). */
   function repairPrompt(who, today, o, issues, inputs = INPUTS, { full = false } = {}) {
     return `You made the calls below on where ${who} is going (its own direction over each window). Today is ${today}. Code found problems:
-${issues.map((i) => "- " + i).join("\n")}
+${[...issues, ...(o.move_checks || [])].map((i) => "- " + i).join("\n")}
 
 YOUR ANSWER
 ${JSON.stringify({ headline: o.headline, evidence: o.evidence.map(({ input, points, weight, why }) => ({ input, points, weight, why })), calls: o.calls, verdict: o.verdict })}
 
-Fix them: correct the evidence if it's wrong, or the calls (and their "why") if they are. A call that flips direction between windows must say what changes in between.${full ? " Keep every call written out in full (the whole reasoning, every reason, what to watch); change only what the problems need." : ""} Reply with ONLY the complete corrected answer in the same JSON shape:
-${schemaFor(inputs, full ? CALL_FULL : CALL)}`;
+${o.start ? `Code's starting score for each window: ${HZ.filter((h) => isNum(o.start[h])).map((h) => `${h} ${o.start[h] > 0 ? "+" : ""}${o.start[h]}`).join(", ")}. Each window's moves must add up from it to the call.
+` : ""}Fix them: correct the evidence if it's wrong, or the calls (and their "why") if they are. A call that flips direction between windows must say what changes in between.${full ? " Keep every call written out in full (the whole reasoning, every reason, what to watch); change only what the problems need." : ""} Reply with ONLY the complete corrected answer in the same JSON shape:
+${schemaFor(inputs, full ? CALL_FULL : o.start ? withMoves(CALL) : CALL)}`;
   }
 
   /** Until it has been made: provisional, read off the earlier calls (no Claude). */
@@ -10763,7 +10816,7 @@ ${schemaFor(inputs, full ? CALL_FULL : CALL)}`;
     return out.sort((a, b) => (a.importance === "high") === (b.importance === "high") ? (a.date < b.date ? -1 : 1) : a.importance === "high" ? -1 : 1).slice(0, 6).sort((a, b) => (a.date < b.date ? -1 : 1));
   }
 
-  const Outlook = { HZ, HZ_LABEL, DAYS, LEVELS, SIGN, level, cls, label, INPUTS, CO_INPUTS, keyOf, digest, prompt, coPrompt, schemaFor, SCHEMA, tally, checks, clean, repairPrompt, provisional, outlookOf, flipped, line, histOf, windowEvents };
+  const Outlook = { HZ, HZ_LABEL, DAYS, LEVELS, SIGN, level, cls, label, INPUTS, CO_INPUTS, keyOf, digest, prompt, coPrompt, schemaFor, SCHEMA, CALL, withMoves, MOVES_RULE, landed, tally, checks, clean, repairPrompt, provisional, outlookOf, flipped, line, histOf, windowEvents };
   if (typeof module !== "undefined" && module.exports) module.exports = Outlook;
   else root.Outlook = Outlook;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -12328,7 +12381,10 @@ Reply with JSON only, in this shape:
     for (const h of HZ) {
       let w = 0, s0 = 0; for (const { g, c } of inds) if (c[h]) { w += g.weight; s0 += g.weight * O.SIGN[c[h]]; }
       if (!w) continue;
-      const base = s0 / w, parts = [{ label: `its industries' outlooks, weighted by the fund (${inds.length} industries, ${Math.round(w * 100)}% of the fund)`, adj: Math.round(base * 100) / 100 }];
+      // Each industry's share of that starting score: its weight in the fund times its call, over the weight with a call.
+      const items = inds.filter(({ c }) => c[h]).map(({ g, c }) => ({ industry: g.industry, weight: Math.round(g.weight * 1000) / 10, call: c[h], adj: Math.round((g.weight * O.SIGN[c[h]] / w) * 100) / 100 }))
+        .sort((a, b) => Math.abs(b.adj) - Math.abs(a.adj));
+      const base = s0 / w, parts = [{ label: `its industries' outlooks, weighted by the fund (${inds.length} industries, ${Math.round(w * 100)}% of the fund)`, adj: Math.round(base * 100) / 100, items }];
       let sc = base; const dir = Math.sign(base) || 1;
       const b = tb?.[h];
       if (isNum(n(b?.pos)) && isNum(n(b?.all_pos))) { const d = (b.pos - b.all_pos) / 100, adj = d >= 0.1 ? 0.5 : d <= -0.1 ? -0.5 : 0; if (adj) { parts.push({ label: `times like this: its industries' past months most like today were up ${Math.round(b.pos)}% of the time over ${h} vs ${Math.round(b.all_pos)}% for all months (weighted by the fund)`, adj }); sc += adj; } }
@@ -12578,14 +12634,15 @@ HOW TO MAKE THE CALLS
 - Then the four calls, from that evidence. Near-term windows lean on momentum, positioning, macro and dated events; longer ones on earnings, the cycle, valuation and the scenarios. A call that flips direction from one window to the next must say what changes in between.
 - For each call, put the strongest case against it in "against" and say why it loses. Square the calls with Times like this (the past months its industries' runs found most like today [HE#], what followed, and the weighted base rates); where you go against them, say why.
 - Start from its industries' outlooks, then say where ${sym} departs from them and why.${pr ? `
-- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").` : ""}
+- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").
+${O.MOVES_RULE(sym)}` : ""}
 - Plain words, specific numbers, no hedging filler. No price targets or % ranges.
 
 Reply with ONLY this JSON (all four windows):
-${O.schemaFor(FUND_INPUTS).replace("the lead's verdict", "the fund write-up's verdict")}`;
+${O.schemaFor(FUND_INPUTS, pr ? O.withMoves(O.CALL) : O.CALL).replace("the lead's verdict", "the fund write-up's verdict")}`;
   }
   /** The outlook's answer, cleaned and checked by the company page's code (the same levels, tally and checks). */
-  const cleanOutlook = (raw, today) => O.clean(raw, { today, inputs: FUND_INPUTS });
+  const cleanOutlook = (raw, today, prior = null) => O.clean(raw, { today, inputs: FUND_INPUTS, prior });
 
   // ============================================================= cleaning and checks
   const ENUM = { verdict: ["attractive", "neutral", "unattractive"], vs: ["outperform", "in line", "underperform"], lvl: ["high", "medium", "low"], fit: ["strong", "good", "weak", "poor"],
@@ -20847,6 +20904,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       ${l.headline ? `<b class="headline">${rich(l.headline)}</b>` : ""}
       ${o.since || ""}
       ${hist.length && !l.provisional ? `<div class="small muted">Earlier calls: ${hist.slice(0, 4).map((e) => `${esc(fmtDate(e.date))}: ${Outlook.HZ.filter((h) => e.calls?.[h]).map((h) => `${h} ${esc(e.calls[h])}`).join(", ")}`).join(" | ")}</div>` : ""}
+      ${o.why ? whyCallBlock(l, o.why) : ""}
       <div class="lean-grid">${Outlook.HZ.map(card).join("")}</div>
       ${ev.length ? `<details class="small"><summary><b>What every component says</b>: ${ev.filter((e) => e.points === "up").length} push up, ${ev.filter((e) => e.points === "down").length} push down, ${ev.filter((e) => e.points === "mixed").length} mixed <span class="lean-bal" style="display:inline-flex;width:120px;vertical-align:middle;margin-left:6px"><i class="pos" style="width:${(uw / tw) * 100}%"></i><i class="mix" style="width:${(mw / tw) * 100}%"></i><i class="neg" style="width:${(dw / tw) * 100}%"></i></span></summary>
         <div class="tbl-wrap"><table class="lean-ev"><tbody>${evRows}</tbody></table></div></details>` : ""}
@@ -20854,6 +20912,50 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       ${(l.checks || []).length ? `<div class="notice warn small">Code's check: ${l.checks.map(esc).join(" ")}</div>` : ""}
       ${l.repaired?.length ? `<div class="small muted">The first answer had contradictions and was sent back once: ${l.repaired.map(esc).join(" ")}</div>` : ""}</div>`;
   }
+
+  /**
+   * Why each call: the path from code's starting point to the call, as a waterfall (each step a bar on the -3..+3 call
+   * scale) and as a ranked list of what decided it (each step's share of all the movement). Code's steps come from the
+   * starting point's parts (for a fund, each industry's share too); Claude's are its "moves", which code checked add up.
+   */
+  function whyCallBlock(l, { who = "it", start = "the starting point" } = {}) {
+    const HZs = Outlook.HZ.filter((h) => l.calls?.[h]); if (!HZs.length) return "";
+    // Saved calls from before the moves keep code's starting point as "prior": show that much.
+    const stOf = (h) => (isNum(l.start?.[h]) ? l.start[h] : isNum(l.prior?.[h]?.score) ? l.prior[h].score : null), partsOf = (h) => l.start_parts?.[h] || l.prior?.[h]?.parts || [];
+    const any = HZs.some((h) => isNum(stOf(h)) || l.calls[h].moves?.length); if (!any) return "";
+    const pct = (v) => Math.max(0, Math.min(100, 50 + (v / 3.5) * 50));
+    const f1 = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v * 100) / 100)}`;
+    const pane = (h, i) => {
+      const c = l.calls[h], parts = partsOf(h), st = stOf(h), moves = c.moves || [];
+      const steps = []; let cum = 0;
+      parts.forEach((p, k) => { if (!isNum(p.adj) || !p.adj) return; steps.push({ kind: "code", label: p.label, adj: p.adj, from: cum, items: p.items, base: k === 0 }); cum += p.adj; });
+      if (isNum(st)) cum = st;
+      for (const m of moves) { steps.push({ kind: "claude", label: m.label || m.input, adj: m.move, from: cum, why: m.why, input: m.input }); cum += m.move; }
+      const endS = Outlook.SIGN[c.call], landed = Math.round(cum * 100) / 100;
+      const bar = (from, adj) => { const a = pct(Math.min(from, from + adj)), b = pct(Math.max(from, from + adj)); return `<i class="seg ${adj >= 0 ? "pos" : "neg"}" style="left:${a}%;width:${Math.max(1, b - a)}%"></i>`; };
+      const track = (inner) => `<div class="wf-track"><i class="zero"></i>${[-2.5, -1.5, 1.5, 2.5].map((v) => `<i class="band" style="left:${pct(v)}%"></i>`).join("")}${inner}</div>`;
+      const rows = steps.map((x) => `<div class="wf-row"><div class="wf-l"><span class="src">${x.kind === "code" ? "code" : "analyst"}</span>${esc(x.label)}</div>${track(bar(x.from, x.adj))}<div class="wf-v ${x.adj > 0 ? "pos-t" : "neg-t"}">${f1(x.adj)}</div></div>`).join("");
+      const endBar = `<i class="seg end ${landed >= 0 ? "pos" : "neg"}" style="left:${pct(Math.min(0, landed))}%;width:${Math.max(1, Math.abs(pct(landed) - 50))}%"></i>`;
+      const total = `<div class="wf-row total"><div class="wf-l">= ${esc(Outlook.label(c.call))}</div>${track(endBar)}<div class="wf-v">${f1(landed)}</div></div>`;
+      const axis = `<div class="wf-axis"><div></div><div><span>strongly bearish</span><span>|</span><span>strongly bullish</span></div><div></div></div>`;
+      // What decided it: every step but the base, ranked by its size; its share of all the movement.
+      const ranked = steps.filter((x) => !x.base).sort((a, b) => Math.abs(b.adj) - Math.abs(a.adj)), base = steps.find((x) => x.base);
+      const tot = ranked.reduce((a, x) => a + Math.abs(x.adj), 0) + (base ? Math.abs(base.adj) : 0) || 1;
+      const item = (x, lead) => `<div class="why-item"><div><div class="amt ${x.adj > 0 ? "pos-t" : "neg-t"}">${f1(x.adj)}</div><div class="share"><i style="width:${Math.round((Math.abs(x.adj) / tot) * 100)}%;background:var(--${x.adj > 0 ? "pos" : "neg"})"></i></div><div class="small muted">${Math.round((Math.abs(x.adj) / tot) * 100)}%</div></div>
+        <div><div class="who">${lead ? "where it starts · code" : x.kind === "code" ? "code" : "the analyst"}</div><b>${esc(x.label)}</b>${x.why ? `<div class="small">${rich(x.why)}</div>` : ""}
+        ${x.items?.length ? `<div class="small" style="margin-top:4px">${x.items.slice(0, 8).map((y) => `<span class="${y.adj > 0 ? "pos-t" : "neg-t"}">${esc(y.industry)} ${esc(String(y.weight))}% · ${esc(y.call)} (${f1(y.adj)})</span>`).join(" · ")}${x.items.length > 8 ? ` · and ${x.items.length - 8} more` : ""}</div>` : ""}</div></div>`;
+      const note = !moves.length && isNum(st) && Outlook.landed(st, []).call !== c.call ? `<div class="small muted">These calls were made before the analyst listed its moves: the call differs from ${esc(start)} for the reasons in its "why". Updating the calls shows each move.</div>` : "";
+      const off = endS && isNum(st) && moves.length && Outlook.landed(st, moves).call !== c.call ? `<div class="small muted">The moves land on ${esc(Outlook.landed(st, moves).call || "no call")}; the call is ${esc(c.call)}.</div>` : "";
+      return `<div class="why-pane" data-why-pane="${h}" ${i === HZs.length - 1 ? "" : "hidden"}>
+        <div class="wf">${axis}${rows}${total}</div>${note}${off}
+        <div class="why-list">${base ? item(base, true) : ""}${ranked.map((x) => item(x)).join("")}</div></div>`;
+    };
+    return `<div class="why-call"><div class="why-tabs"><span class="eyebrow">Why this call</span>${HZs.map((h, i) => `<button type="button" data-why-h="${h}" aria-pressed="${i === HZs.length - 1}">${esc(h)}</button>`).join("")}</div>
+      <div class="small muted">From ${esc(start)} (code) to the call: each bar moves ${esc(who)} up or down a notch on the scale; the list ranks what moved it most.</div>
+      ${HZs.map(pane).join("")}</div>`;
+  }
+  document.addEventListener("click", (ev) => { const b = ev.target.closest("[data-why-h]"); if (!b) return; const box = b.closest(".why-call"); if (!box) return;
+    box.querySelectorAll("[data-why-h]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); box.querySelectorAll("[data-why-pane]").forEach((p) => { p.hidden = p.dataset.whyPane !== b.dataset.whyH; }); });
 
   const sgP = (x) => (isNum(num(x)) ? `${x > 0 ? "+" : ""}${x}%` : "—");
   /** The working steps, shown while the calls are made. */
@@ -20922,7 +21024,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (l.mark?.px > 0 && ser?.closes?.length && ser.dates[ser.dates.length - 1] > (l.mark.date || "")) { const ri = Math.round((ser.closes[ser.closes.length - 1] / l.mark.px - 1) * 1000) / 10; since = `<div class="small">Since these calls (${esc(fmtDate(l.date))}): ${esc(co.sym)} is <b class="${ri >= 0 ? "pos-t" : "neg-t"}">${sgP(ri)}</b></div>`; }
     const st = coStale(co);
     const outOfStep = st.calls.length && !working ? `<div class="notice warn small stale-note"><span><b>Out of step with the industry:</b> since these calls, ${esc(st.calls.join("; "))}.</span><button class="sm primary" data-co-lean="1" ${can ? "" : "disabled"}>Update the calls (one call)</button></div>` : "";
-    return sec("co-lean", `Where ${co.sym} is going, and why`, "", callsCard(l, { head, status: outOfStep + status + indLine, nums, since, history: (so?.history?.length || 0) > (rec?.outlook_history?.length || 0) ? so.history : rec?.outlook_history, verdict: "the write-up's verdict", verdictCall: rec?.thesis?.verdict?.call }));
+    return sec("co-lean", `Where ${co.sym} is going, and why`, "", callsCard(l, { head, status: outOfStep + status + indLine, nums, since, history: (so?.history?.length || 0) > (rec?.outlook_history?.length || 0) ? so.history : rec?.outlook_history, verdict: "the write-up's verdict", verdictCall: rec?.thesis?.verdict?.call , why: { who: co.sym, start: `the industry's call, adjusted by code for ${co.sym}` } }));
   }
 
 
@@ -22276,7 +22378,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       const latest = run.lead?.daily?.date ? `${run.lead.daily.date}: ${run.lead.daily.headline || ""} ${run.lead.daily.summary || ""}` : "";
       const ctx = { today: today(), sym: co.sym, name: co.name, industry: run.name, rank: co.row?.rank, px: co.px, profile: f.profile, row: co.row, peers: co.peers, closest: co.closest, quality: co.quality, implied: co.implied,
         estimates: f.estimates, consensus: f.consensus, insider: f.insider, geo: co.geo, seg: co.seg, segments: f.segments, quarters: f.c?.q, risk: { beta: co.g1?.beta ?? co.risk?.beta ?? co.row?.beta, alpha: co.g1?.alpha ?? co.risk?.alpha, vol: co.g1?.vol ?? co.risk?.vol_1y ?? co.row?.vol_1y }, ptrend: f.ptrend };
-      const opts = { today: today(), inputs: Outlook.CO_INPUTS }, prior = coPrior(co);
+      const prior = coPrior(co), opts = { today: today(), inputs: Outlook.CO_INPUTS, prior };
       let o = Outlook.clean(await call(Outlook.coPrompt({ today: today(), sym: co.sym, name: co.name, industry: run.name, ind, indLatest: latest, indLead: op?.verdict ? `${op.verdict.toUpperCase()}: ${op.headline || ""} ${op.why || ""}` : run.lead?.headline || "",
         company: Company.companyBlock(ctx), facts: coFactsText(co), windows: coWindowsPlus(co), times: co.times ? Regimes.companyText(co.sym, co.times) : "", news: co.news, mentions: co.mentions, prior: prior ? Apply.priorText(prior) : "" })), opts);
       if (!o) throw new Error("no usable calls came back; try again");
@@ -22673,12 +22775,12 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     const ctl = new AbortController(); fd.leanCtl = ctl;
     const call = (p) => sampleJson(pfP(fd, p), { modelTier: "complex", cache: false, signal: ctl.signal });
     try {
-      fundCard(fd); const dz = FundAn.dossier(fd, today());
-      let o = FundAn.cleanOutlook(await call(FundAn.outlookPrompt(fd, dz, today(), fd.full?.parts)), today());
+      fundCard(fd); const dz = FundAn.dossier(fd, today()), pr0 = FundAn.prior(fd);
+      let o = FundAn.cleanOutlook(await call(FundAn.outlookPrompt(fd, dz, today(), fd.full?.parts)), today(), pr0);
       if (!o) throw new Error("no usable calls came back; try again");
       if (!o.consistent) {
         fd.leanStage = "Code found contradictions: one small fix"; if (S.fund === fd) renderFund();
-        const o2 = FundAn.cleanOutlook(await call(Outlook.repairPrompt(`${fd.facts?.name || fd.sym} (${fd.sym})`, today(), o, o.checks, FundAn.FUND_INPUTS)).catch((e) => { if (FATAL.has(e?.code)) throw e; return null; }), today());
+        const o2 = FundAn.cleanOutlook(await call(Outlook.repairPrompt(`${fd.facts?.name || fd.sym} (${fd.sym})`, today(), o, o.checks, FundAn.FUND_INPUTS)).catch((e) => { if (FATAL.has(e?.code)) throw e; return null; }), today(), pr0);
         if (o2) { o2.repaired = o.checks; o = o2; }
       }
       const ser = fd.ser; if (ser?.closes?.length) o.mark = { px: ser.closes[ser.closes.length - 1], date: ser.dates[ser.dates.length - 1] };
@@ -22996,7 +23098,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     // The calls are made and redone by themselves (fundAutoRefresh): no button, no "redo" prompt.
     const leanHead = `<div class="callout-head"><span class="eyebrow">Where ${esc(fd.sym)} is going</span>${OL?.date && !OL.provisional ? `<span class="small muted">as of ${esc(fmtDate(OL.date))}</span>` : ""}</div>`;
     const leanStatus = fd.leanBusy ? leanSteps(fd.leanStage) : fd.leanErr ? `<div class="notice err small">${esc(fd.leanErr)}</div>` : "";
-    const leanSec = OL ? sec("fund-lean", `Where ${fd.sym} is going, and why`, "", callsCard(OL, { head: leanHead, status: leanStatus, nums: leanNums, since, history: fd.full?.outlook_history || [], verdict: "the fund write-up's verdict", verdictCall: core.verdict?.call || "" }))
+    const leanSec = OL ? sec("fund-lean", `Where ${fd.sym} is going, and why`, "", callsCard(OL, { why: { who: fd.sym, start: "its industries' calls, weighted by the fund and adjusted by code" }, head: leanHead, status: leanStatus, nums: leanNums, since, history: fd.full?.outlook_history || [], verdict: "the fund write-up's verdict", verdictCall: core.verdict?.call || "" }))
       : sec("fund-lean", `Where ${fd.sym} is going, and why`, "", `<div class="callout lean-card">${leanHead}${leanStatus}<div class="small muted">${fd.writing ? "The calls are made right after the analysis." : "No calls yet: none of its industries has an outlook to start from."}</div></div>`);
     // ---- the analysis: thesis, calls, scenarios
     const hz = Portfolio.HZ.filter((h) => calls.horizons?.[h]).map((h) => { const x = calls.horizons[h], oc = OL?.calls?.[h]?.call, sp = (PR || PRnow)?.[h];

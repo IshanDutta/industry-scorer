@@ -31,4 +31,24 @@ ok(O.outlookOf({ ...res, outlook: a }) === a && O.outlookOf({ ...res, lean: { v:
 ok(O.flipped(a, b) === false && O.flipped({ ...a, calls: { "12M": { call: "bearish" } } }, a) === true, "12M flips detected");
 const cp = O.coPrompt({ today: "2026-11-06", sym: "INTC", name: "Intel", industry: "Semis", ind: a, indLead: "CONDITIONAL: staged buy", company: "COMPANY\nPrice 20", mentions: [{ section: "lead", text: "INTC weak" }], facts: "f", windows: [{ h: "1M", sigma: 9, trailing: -5, base_up: 55, own: null, peers: [] }], news: [{ title: "n" }] });
 ok(/WHERE INTC IS GOING/.test(cp) && /12M: bullish: earnings carry it/.test(cp) && /THE INDUSTRY LEAD'S VERDICT\nCONDITIONAL/.test(cp) && /INTC: THE COMPANY\nCOMPANY/.test(cp) && !/COMPANY WRITE-UP/.test(cp) && O.CO_INPUTS.every(([k]) => cp.includes(k)) && !/S&P/.test(cp), "company prompt: the industry's outlook first, every component, no S&P 500");
+// The moves from code's starting point: kept, checked to land on the call, and asked for in the company prompt.
+const pri = { "1M": { score: 1, parts: [{ label: "the industry: slightly bullish", adj: 1 }] }, "12M": { score: 1.5, parts: [{ label: "the industry: bullish", adj: 2 }, { label: "beta", adj: -0.5 }] } };
+const rawM = { headline: "h", evidence: [{ input: "valuation", points: "up", weight: 2, why: "cheap" }],
+  calls: { "1M": { call: "slightly bearish", why: "w", moves: [{ input: "momentum", move: "-1", why: "RSI 78" }, { input: "catalysts", move: "-0.5", why: "earnings" }] },
+    "3M": { call: "slightly bullish", why: "w" }, "6M": { call: "slightly bullish", why: "w" },
+    "12M": { call: "strongly bullish", why: "w", moves: [{ input: "valuation", move: "+1", why: "12x vs 18x" }, { input: "nonsense", move: 1, why: "x" }] } } };
+const om = O.clean(rawM, { today: "2026-12-11", inputs: O.CO_INPUTS, prior: pri });
+ok(om.start["1M"] === 1 && om.start["12M"] === 1.5 && om.start_parts["12M"].length === 2, "the starting point is kept per window");
+ok(om.calls["1M"].moves.length === 2 && om.calls["1M"].moves[0].move === -1 && om.calls["1M"].moves[0].label && om.calls["12M"].moves.length === 1, "moves are kept with their labels; unknown components dropped");
+ok(!(om.move_checks || []).some((c) => /^1M:/.test(c)), "1M: +1 -1 -0.5 = -0.5 lands on slightly bearish");
+ok(!(om.move_checks || []).some((c) => /^12M:/.test(c)), "12M: +1.5 +1 = +2.5 lands on strongly bullish");
+const bad = O.clean({ ...rawM, calls: { ...rawM.calls, "12M": { ...rawM.calls["12M"], call: "bullish" } } }, { today: "2026-12-11", inputs: O.CO_INPUTS, prior: pri });
+ok(bad.move_checks.some((c) => /^12M: the starting score \+1\.5 plus the moves listed \(valuation \+1\) gives \+2\.5 \(strongly bullish\), but the call is bullish/.test(c)) && !bad.checks.some((c) => /^12M: the starting/.test(c)), "moves that don't land are noted, but don't send the calls back on their own");
+ok(/12M: the starting score/.test(O.repairPrompt("Intel", "2026-12-11", bad, ["x"], O.CO_INPUTS)), "when the calls go back anyway, the fix sees the moves problem too");
+ok(O.landed(1, [{ move: 1 }]).call === "bullish" && O.landed(1, [{ move: 1.5 }]).call === "strongly bullish" && O.landed(-0.5, []).call === "slightly bearish" && O.landed(0.5, [{ move: -0.5 }]).call === null, "landed: the score bands");
+ok(!O.clean(rawM, { today: "2026-12-11", inputs: O.CO_INPUTS }).start, "no starting point, no start");
+const cpm = O.coPrompt({ today: "2026-12-11", sym: "INTC", name: "Intel", industry: "Semis", ind: a, company: "C", facts: "f", windows: [], news: [], prior: "1M: slightly bullish (score +1)" });
+ok(/"moves": \[/.test(cpm) && /must add up/.test(cpm), "with a starting point, the company prompt asks for the moves");
+ok(!/"moves": \[/.test(O.coPrompt({ today: "2026-12-11", sym: "INTC", name: "Intel", industry: "Semis", ind: a, company: "C", facts: "f", windows: [], news: [] })), "without one, it doesn't");
+ok(/"moves": \[/.test(O.repairPrompt("Intel", "2026-12-11", om, om.checks, O.CO_INPUTS)) && /starting score for each window: 1M \+1/.test(O.repairPrompt("Intel", "2026-12-11", om, om.checks, O.CO_INPUTS)), "the fix asks for the moves again, with the starting scores");
 console.log(fails ? fails + " FAILED" : "outlook tests passed"); process.exit(fails ? 1 : 0);
