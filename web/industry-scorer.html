@@ -12513,7 +12513,8 @@ Reply with JSON only, in this shape:
    * "cover" is the share of the fund those holdings make up. Null when no holding has the figures (an older digest).
    */
   function moneyFacts(fd) {
-    const H = (fd?.hold || []).filter((h) => h.inTop50);
+    // A share count that moved more than 30% in a year is a split or a data slip (FMP gave one big holding -100%), not a buyback.
+    const H = (fd?.hold || []).filter((h) => h.inTop50).map((h) => (isNum(h.sh) && Math.abs(h.sh) > 0.3 ? { ...h, sh: NaN } : h));
     const w = (k, f = (x) => x) => { let a = 0, b = 0; for (const h of H) { const v = f(h); if (isNum(v)) { a += h.weight * v; b += h.weight; } } return b > 0 ? { v: a / b, cover: b } : { v: NaN, cover: 0 }; };
     const cap = (lo, hi) => (h, k) => (isNum(h[k]) ? Math.max(lo, Math.min(hi, h[k])) : NaN);
     const has = H.filter((h) => [h.sh, h.fcf, h.nd, h.ib, h.oc, h.sp].some(isNum));

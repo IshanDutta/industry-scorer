@@ -144,6 +144,8 @@ console.log("fundan ok (phases 3-4)");
   assert(Math.abs(mfx.agg.div.v - 0.025) < 1e-9 && Math.abs(mfx.agg.buyback.v - 0.0175) < 1e-9 && Math.abs(mfx.agg.ic.v - (0.75 * 50 + 0.25 * 3)) < 1e-9, "weighted, capped");
   assert(Math.abs(mfx.agg.buying.v - 0.75) < 1e-9 && Math.abs(mfx.agg.heavy_selling.v - 0.25) < 1e-9 && Math.abs(mfx.agg.stretched.v - 0.25) < 1e-9 && Math.abs(mfx.cover - 0.4) < 1e-9);
   assert.strictEqual(A.moneyFacts({ hold: [{ ticker: "X", weight: 1, inTop50: true }] }), null, "no figures (an older digest): no part");
+  const mfs = A.moneyFacts({ hold: [{ ticker: "X", weight: 0.5, inTop50: true, sh: -1, div: 0.01 }, { ticker: "Y", weight: 0.5, inTop50: true, sh: -0.02, div: 0.01 }] });
+  assert(Math.abs(mfs.agg.buyback.v - 0.02) < 1e-9 && !isFinite(mfs.rows[0].buyback), "a -100% share count is a data slip, not a buyback");
   const dzm = A.dossier(fdm, "2026-11-09"); assert(/MONEY AND OWNERS THROUGH ITS HOLDINGS/.test(dzm.blocks.money) && /shareholder yield about 4\.25%/.test(dzm.blocks.money), dzm.blocks.money);
   const pmo = A.partPrompt(fdm, dzm, "money", "2026-11-09"); assert(pmo.includes('"standouts"') && pmo.includes("MONEY AND OWNERS THROUGH") && !pmo.includes("## THE BIGGEST HOLDINGS"));
   const cm = A.cleanPart("money", { capital: { verdict: "Balanced", summary: "s [H1]" }, owners: { flow: "accumulating", summary: "o" }, standouts: [{ id: "H1", tone: "good", why: "w" }, { id: "Q9", why: "x" }] }, dzm.idx);
