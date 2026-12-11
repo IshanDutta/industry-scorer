@@ -1,10 +1,7 @@
-// End-to-end test of one company or fund analysis on GitHub, against fake Anthropic and FMP servers:
-//   node test/one.mjs <exports dir> company|fund SYM
-// Plumbing and timing only: the job runs the page's own analysis with the fake Claude's fixed answers.
-// PROMPTS=<file> saves every prompt (FULL_PROMPTS=1 for whole prompts), to prove a change leaves the analysis alone.
-// Plumbing only: the request reaches the page, the page reads each ticker the way the Compare tab does (picking up a
-// company analysis saved in the exports branch), writes the verdict with the fake desk's fixed JSON, and
-// out/portfolio.json.gz is { kind: "compare", sym, at, rec } with the verdict record the tab keeps.
+// End-to-end test of a company's (or fund's) analysis on GitHub, against fake Anthropic and FMP servers:
+//   node test/one.mjs <exports dir with runs/*.json.gz> [company|fund] [SYMBOL]
+// Plumbing only: the request reaches the page, the page opens the company or fund, writes its analysis with the
+// fake strategists' fixed JSON, and out/portfolio.json.gz is { kind, sym, at, rec } with the record the page saves.
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -13,11 +10,11 @@ import { fileURLToPath } from "node:url";
 import { loadBrain, fakeAnthropic, fakeMcp } from "./fakes.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const EXP = resolve(process.argv[2] || "exports"), KIND = process.argv[3] || "company", SYMS = [String(process.argv[4] || "KO").toUpperCase()], SYM = SYMS[0];
+const EXP = resolve(process.argv[2] || "exports"), KIND = process.argv[3] || "company", SYM = (process.argv[4] || (KIND === "fund" ? "XLC" : "GOOG")).toUpperCase();
 const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"} ${m}`); if (!c) process.exitCode = 1; };
 const tmp = join(here, ".tmp-one"); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
 const runs = [];
-for (const f of (process.env.ONE_SECTORS || "consumer-defensive.json.gz").split(",")) { const p = join(EXP, "runs", f); if (existsSync(p)) runs.push(JSON.parse(gunzipSync(readFileSync(p)).toString())); }
+for (const f of ["communication-services.json.gz"]) { const p = join(EXP, "runs", f); if (existsSync(p)) runs.push(JSON.parse(gunzipSync(readFileSync(p)).toString())); }
 const cos = {}; for (const j of runs) for (const [k, r] of Object.entries(j.records || {})) if (k.startsWith("run:")) for (const c of r.industry?.constituents || []) cos[c.symbol] = { name: c.name || c.symbol, industry: r.industry?.name, sector: j.sector, w: c.weight || 0.01 };
 
 const brainSrc = `window.COS = ${JSON.stringify(cos)};
@@ -48,17 +45,6 @@ const brainSrc = `window.COS = ${JSON.stringify(cos)};
     if (tool === "economics") return { payload: [{ date: "2026-11-17", month1: 4.05, month3: 4.3, month6: 4.38, year1: 4.56, year2: 4.73, year3: 4.74, year5: 4.81, year7: 4.89, year10: 4.98, year20: 5.39, year30: 5.35 }] };
     return { payload: [] }; } };
   const json = async (p) => {
-    const dsyms = [...p.matchAll(/^=== ([A-Z.]+):/gm)].map((m) => m[1]), per = (o) => Object.fromEntries(dsyms.map((k) => [k, o]));
-    if (/event strategist/.test(p)) return { pick: dsyms[0], why: "w", events: [{ date: "2026-12-09", event: "FOMC", kind: "fed", importance: "high", watch: "hike", impact: per("negative"), outcomes: [{ if: "hike", odds: 70, moves: per("-2%") }], why: "rates", play: "wait" }], months: [{ month: "2026-12", theme: "Fed", risk: "high", read: "r" }], paths: per({ path: "p", biggest: "b", skew: "balanced" }), horizons: {} };
-    if (/foreign-affairs strategist/.test(p)) return { regime: "r", pick: dsyms[0], why: "w", indicators: [{ label: "CPI", now: "3.7%", read: "x", impact: per("negative") }], world: [{ situation: "Iran", status: "s", outlook: "o", impact: per({ direction: "negative", why: "y" }) }], trade: [], regulation: [], scenarios: [{ name: "Base", probability: 60, what: "x", impact: per({ move: "+3%", why: "y" }) }], sensitivities: per("rates"), names: per({ read: "m", tailwinds: ["t"], headwinds: ["h"] }) };
-    if (/macro and events strategist/.test(p)) return { regime: "r", pick: dsyms[0], why: "w", events: [{ date: "2026-12-09", event: "FOMC", kind: "fed", impact: per("negative"), why: "rates" }], scenarios: [{ name: "Base", probability: 60, what: "x", impact: per({ move: "+3%", why: "y" }) }], sensitivities: per("rates"), names: per({ read: "m", tailwinds: ["t"], headwinds: ["h"] }), horizons: {} };
-    if (/Wall Street and sentiment analyst/.test(p)) return { pick: dsyms[1], why: "w", contrarian: "c", names: per({ street: "s", sentiment: "t", positioning: "p", crowding: "low", signal: "positive", surprise_risk: "r" }) };
-    if (/fundamentals analyst/.test(p)) return { pick: dsyms[0], why: "w", names: per({ quality: "q", growth: "g", valuation: "fair: 20x", balance_sheet: "b", income: "i", expected_12m: { bull: "+10%", base: "+3%", bear: "-8%" }, read: "r" }) };
-    if (/comparison desk/.test(p)) { const syms = [...p.matchAll(/^=== ([A-Z.]+):/gm)].map((m) => m[1]);
-      return { headline: syms[0] + " wins.", overall: { pick: syms[0], confidence: "medium", why: "Numbers." }, ranking: syms,
-        investors: { income: { pick: syms[1], why: "Yield." }, conservative: { pick: syms[1], why: "Vol." }, growth: { pick: syms[0], why: "Growth." }, aggressive: { pick: syms[0], why: "Momentum." } },
-        horizons: { "12M": { pick: syms[0], why: "z" } }, dimensions: [{ key: "valuation", pick: syms[1], why: "Cheaper." }],
-        names: Object.fromEntries(syms.map((s) => [s, { verdict: "hold", role: "core", strengths: ["a"], weaknesses: ["b"], bull: "up", bear: "down" }])), together: { pairing: "ok", mix: Object.fromEntries(syms.map((s) => [s, 1])) }, risks: ["rates"], bottom_line: "Fine." }; }
     if (/fixed-income strategist/.test(p)) return { headline: "Paid to wait [B2].", verdict: "fair", conviction: 6, thesis: "Carry [B2].\\nRates [R1].\\nThe call [R3].", rates: "Flat [R1].", credit: /spread_change_bp/.test(p) ? "Tight [C1]." : null, inflation: "Sticky.", role: "Ballast.",
       scenarios: { bull: { probability: 25, rate_change_bp: -60, spread_change_bp: -40, narrative: "soft landing" }, base: { probability: 50, rate_change_bp: 0, spread_change_bp: 10, narrative: "more of the same" }, bear: { probability: 25, rate_change_bp: 50, spread_change_bp: 200, narrative: "recession" } },
       calls: { "1M": { call: "slightly bullish", why: "carry [B2]" }, "3M": { call: "slightly bullish", why: "x" }, "6M": { call: "slightly bullish", why: "y" }, "12M": { call: "slightly bullish", why: "z [R1]" } }, risks: [{ risk: "Defaults", why: "spreads [C1]", size: "medium" }], watch: [{ what: "CPI", why: "rates" }] };
@@ -82,11 +68,19 @@ const code = await new Promise((done) => { const p = spawn(process.execPath, [jo
   p.stdout.on("data", (d) => process.stdout.write("    " + String(d).trimEnd().replace(/\n/g, "\n    ") + "\n")); p.stderr.on("data", (d) => process.stderr.write("    " + d)); p.on("exit", done); });
 ok(code === 0, `the job exits 0 (got ${code})`);
 const f = join(out, "portfolio.json.gz");
-const t0 = Date.now();
 if (existsSync(f)) { const r = JSON.parse(gunzipSync(readFileSync(f)).toString());
-  ok(r.kind === KIND && String(r.sym || "").toUpperCase() === SYM && !!r.rec, `the result says what it is (${r.kind} ${r.sym})`);
+  if (process.env.KEEP) writeFileSync(process.env.KEEP, readFileSync(f));
+  // PROMPTS=<file> (FULL_PROMPTS=1 for whole prompts): every prompt, to prove a change leaves the analysis alone.
   if (process.env.PROMPTS) writeFileSync(process.env.PROMPTS, JSON.stringify(fa.stats.prompts || []));
-  if (process.env.RESULT) writeFileSync(process.env.RESULT, JSON.stringify(r)); }
+  ok(r.kind === KIND && r.sym === SYM && !!r.at, `the result says what it is (${r.kind} ${r.sym} at ${r.at})`);
+  if (KIND === "company") { ok(!!r.rec?.thesis?.headline, "the company's analysis is there: " + (r.rec?.thesis?.headline || "").slice(0, 60)); ok(r.rec?.industry === cos[SYM]?.industry, `built on its industry run (${r.rec?.industry})`); }
+  else if (r.rec?.bond) { ok(!!r.rec.w?.headline && Object.keys(r.rec.w.calls || {}).length === 4, "the bond fund's analysis and its four calls are there: " + r.rec.w?.headline);
+    ok(Number.isFinite(r.rec.w.expected12) && r.rec.w.scenarios?.bear?.ret < r.rec.w.scenarios?.bull?.ret, `scenarios priced by code (expected ${r.rec.w.expected12?.toFixed(2)}%)`);
+    ok(r.rec.m && Math.abs(r.rec.m.duration - (SYM === "TLT" ? 14.13 : 3.07)) < 0.01 && Number.isFinite(r.rec.m.tsy), `built on its duration ${r.rec.m?.duration} and the curve (${r.rec.m?.tsy?.toFixed(2)}% at its duration)`);
+    if (SYM === "HYG") ok(Number.isFinite(r.rec.m.spread) && r.rec.m.spread > 200, `its spread ${Math.round(r.rec.m.spread)}bp`); }
+  else ok(!!r.rec?.parts && Object.values(r.rec.parts).some(Boolean), `the fund's analysis is there (${Object.keys(r.rec?.parts || {}).join(", ")})`);
+  ok(!!r.job?.id && r.job.id === id, "the job's facts are attached");
+  console.log("warn:", r.warn || "none"); console.log(readFileSync(join(tmp, "summary.md"), "utf8")); }
 else ok(false, "no result file");
 console.log(`Claude requests: ${fa.stats.requests}`);
 process.exit(process.exitCode || 0);
