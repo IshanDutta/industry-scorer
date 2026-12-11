@@ -112,7 +112,8 @@ async function main() {
   // the lite runs come from cache/runs-lite.json.gz (rebuilt here for any sector file that changed since), and a sector
   // file is read from git the first time one of its runs is opened.
   const expDir = resolve(args.exports || "exports"), runsDir = join(expDir, "runs"), ref = env.EXPORTS_REF || "";
-  const lite = req.kind === "compare" && env.JOB_LITE_RUNS !== "0", fullText = new Map(), fileOf = new Map(), parsed = new Set();
+  // A company or fund reads only its own industries in full too (through runGet), so it loads lite like a comparison.
+  const lite = ["compare", "company", "fund"].includes(req.kind) && env.JOB_LITE_RUNS !== "0", fullText = new Map(), fileOf = new Map(), parsed = new Set();
   const gitMode = lite && !!ref;
   const listFiles = () => {
     if (gitMode) return execFileSync("git", ["-C", expDir, "ls-tree", ref, "runs/"], { encoding: "utf8" }).split("\n").map((l) => l.match(/^\d+ blob ([0-9a-f]+)\truns\/(.+)$/)).filter(Boolean).map((m) => ({ file: m[2], sha: m[1] }));

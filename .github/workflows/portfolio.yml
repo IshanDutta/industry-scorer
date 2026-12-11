@@ -63,12 +63,13 @@ jobs:
           else npx playwright install --with-deps chromium; fi
       - name: Get every sector's saved runs
         # The exports branch's tree only (no file contents), then just the folders this job reads: a comparison reads the
-        # lite bundle in cache/ and opens a sector file from git only when it needs one; other jobs take every sector file.
+        # lite bundle in cache/ and opens a sector file from git only when it needs one (so does a company or fund analysis,
+        # which reads only its own industries in full); a portfolio takes every sector file.
         run: |
           KIND=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).kind||"portfolio")' "$RUNNER_TEMP/request.json")
           git fetch -q --depth=1 --filter=blob:none origin +refs/heads/exports:refs/remotes/origin/exports
           git worktree add -q --no-checkout exports origin/exports
-          if [ "$KIND" = "compare" ]; then (cd exports && git sparse-checkout set --no-cone /cache/ /portfolios/); echo "EXPORTS_REF=origin/exports" >> "$GITHUB_ENV"
+          if [ "$KIND" = "compare" ] || [ "$KIND" = "company" ] || [ "$KIND" = "fund" ]; then (cd exports && git sparse-checkout set --no-cone /cache/ /portfolios/); echo "EXPORTS_REF=origin/exports" >> "$GITHUB_ENV"
           else (cd exports && git sparse-checkout set --no-cone /cache/ /portfolios/ /runs/); fi
           (cd exports && git checkout -q)
           git ls-tree --name-only origin/exports runs/ | head -40

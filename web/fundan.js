@@ -139,7 +139,10 @@
     for (const h of HZ) {
       let w = 0, s0 = 0; for (const { g, c } of inds) if (c[h]) { w += g.weight; s0 += g.weight * O.SIGN[c[h]]; }
       if (!w) continue;
-      const base = s0 / w, parts = [{ label: `its industries' outlooks, weighted by the fund (${inds.length} industries, ${Math.round(w * 100)}% of the fund)`, adj: Math.round(base * 100) / 100 }];
+      // Each industry's share of that starting score: its weight in the fund times its call, over the weight with a call.
+      const items = inds.filter(({ c }) => c[h]).map(({ g, c }) => ({ industry: g.industry, weight: Math.round(g.weight * 1000) / 10, call: c[h], adj: Math.round((g.weight * O.SIGN[c[h]] / w) * 100) / 100 }))
+        .sort((a, b) => Math.abs(b.adj) - Math.abs(a.adj));
+      const base = s0 / w, parts = [{ label: `its industries' outlooks, weighted by the fund (${inds.length} industries, ${Math.round(w * 100)}% of the fund)`, adj: Math.round(base * 100) / 100, items }];
       let sc = base; const dir = Math.sign(base) || 1;
       const b = tb?.[h];
       if (isNum(n(b?.pos)) && isNum(n(b?.all_pos))) { const d = (b.pos - b.all_pos) / 100, adj = d >= 0.1 ? 0.5 : d <= -0.1 ? -0.5 : 0; if (adj) { parts.push({ label: `times like this: its industries' past months most like today were up ${Math.round(b.pos)}% of the time over ${h} vs ${Math.round(b.all_pos)}% for all months (weighted by the fund)`, adj }); sc += adj; } }
@@ -450,11 +453,12 @@ HOW TO MAKE THE CALLS
 - Then the four calls, from that evidence. Near-term windows lean on momentum, positioning, macro and dated events; longer ones on earnings, the cycle, valuation and the scenarios. A call that flips direction from one window to the next must say what changes in between.
 - For each call, put the strongest case against it in "against" and say why it loses. Square the calls with Times like this (the past months its industries' runs found most like today [HE#], what followed, and the weighted base rates); where you go against them, say why.
 - Start from its industries' outlooks, then say where ${sym} departs from them and why.${pr ? `
-- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").` : ""}
+- Each window starts at code's starting point above. Keep it unless the evidence gives a concrete reason to move; when your call differs from the starting point, the window's "why" must say in one clause what moves it off (for example "one notch more bearish than the starting point because ...").
+${O.MOVES_RULE(sym)}` : ""}
 - Plain words, specific numbers, no hedging filler. No price targets or % ranges.
 
 Reply with ONLY this JSON (all four windows):
-${O.schemaFor(FUND_INPUTS).replace("the lead's verdict", "the fund write-up's verdict")}`;
+${O.schemaFor(FUND_INPUTS, pr ? O.withMoves(O.CALL) : O.CALL).replace("the lead's verdict", "the fund write-up's verdict")}`;
   }
   /**
    * The prompts one part is written with: itself, or its halves. The macro half carries the most rows, so with 10 or
@@ -466,7 +470,7 @@ ${O.schemaFor(FUND_INPUTS).replace("the lead's verdict", "the fund write-up's ve
   /** The halves' answers as the one part's answer (each writes different fields or different rows; rows and "reads" are merged). */
   const mergeHalves = (outs) => { const o = {}; for (const x of outs) if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) o[k] = k === "reads" ? { ...(o.reads || {}), ...(v || {}) } : Array.isArray(v) && Array.isArray(o[k]) ? [...o[k], ...v] : v; return o; };
   /** The outlook's answer, cleaned and checked by the company page's code (the same levels, tally and checks). */
-  const cleanOutlook = (raw, today) => O.clean(raw, { today, inputs: FUND_INPUTS });
+  const cleanOutlook = (raw, today, prior = null) => O.clean(raw, { today, inputs: FUND_INPUTS, prior });
 
   // ============================================================= cleaning and checks
   const ENUM = { verdict: ["attractive", "neutral", "unattractive"], vs: ["outperform", "in line", "underperform"], lvl: ["high", "medium", "low"], fit: ["strong", "good", "weak", "poor"],
