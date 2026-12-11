@@ -81,9 +81,10 @@ async function main() {
   await mcp.connectAll();
   let page = null;
   setCacheTtl(env.CLAUDE_CACHE_TTL || "5m");
+  // A company or fund writes eight parts and its calls at once: up to 14 calls run together (8 otherwise).
   const sampler = new Sampler({ apiKey: need("ANTHROPIC_API_KEY"), baseUrl: env.ANTHROPIC_BASE_URL || undefined,
     models: { complex: env.CLAUDE_MODEL_COMPLEX || "claude-opus-5-5", default: env.CLAUDE_MODEL_DEFAULT || "claude-sonnet-5-5", quick: env.CLAUDE_MODEL_QUICK || "claude-sonnet-5-5", lead: env.CLAUDE_MODEL_COMPLEX || "claude-opus-5-5" },
-    effort: {}, budgetUsd: env.CLAUDE_BUDGET_USD || 15, directConcurrency: Number(env.CLAUDE_CONCURRENCY) || (["company", "fund"].includes(req.kind) ? 14 : 8), // a company writes eight parts and its calls at once mode: env.CLAUDE_MODE === "batch" ? "batch" : "direct", log,
+    effort: {}, budgetUsd: env.CLAUDE_BUDGET_USD || 15, directConcurrency: Number(env.CLAUDE_CONCURRENCY) || (["company", "fund"].includes(req.kind) ? 14 : 8), mode: env.CLAUDE_MODE === "batch" ? "batch" : "direct", log,
     logCalls: true, flushMs: 2000, pollMs: 15000, stragglerMin: 10, directAfterMin: 0, execTool: (id, name, input) => page.evaluate(([a, b, c]) => window.__job_tool(a, b, c), [id, name, input]) });
 
   // GitHub's runners come with Google Chrome; the workflow sets PW_CHANNEL=chrome then, so no browser download is needed.
