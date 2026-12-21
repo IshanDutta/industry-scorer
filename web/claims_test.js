@@ -57,4 +57,9 @@ assert.strictEqual(d3.base.date, "2026-12-23");
 // code's part moves a call at most one notch
 const big = C.liveCalls(outlook, { start: { "3M": 0 } }, { "3M": 2.5 }, [], {});
 assert.strictEqual(big["3M"].code, 1); assert.strictEqual(big["3M"].now, "bullish");
+// the free daily check: no claims, still each call by today's numbers
+const e1 = C.check(null, M, { today: "2026-12-21", outlook, facts: facts0 });
+assert.deepStrictEqual(e1.claims, []); assert.strictEqual(e1.status.calls["3M"].now, "slightly bullish"); assert.strictEqual(e1.status.counts.holding, 0);
+const e2 = C.check(e1, M, { today: "2026-12-22", outlook, facts: [{ h: "3M", base_up: 70 }] });
+assert.strictEqual(e2.status.calls["3M"].code, 1); assert.strictEqual(e2.status.calls["3M"].now, "bullish");
 console.log("claims tests passed");

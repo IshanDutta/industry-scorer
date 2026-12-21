@@ -177,7 +177,8 @@ Reply with ONLY this JSON:
    * a fresh status: {date, rows, figures, calls, counts}; the last 30 days' counts are kept in status.trail.
    */
   function check(cl, M, { today, outlook = null, facts = [] } = {}) {
-    if (!cl?.claims?.length) return cl;
+    // With no claims pulled out (the free daily check), it still keeps each call by today's numbers.
+    cl = cl || { v: V, made_on: null, made_for: null, claims: [], figures: [] };
     const startNow = indStart(facts);
     const base = cl.base && cl.base.call_date === (outlook?.date || null) ? cl.base : { start: startNow, date: today, call_date: outlook?.date || null };
     const rows = Object.fromEntries(cl.claims.map((c) => [c.id, checkOne(c, M)]));

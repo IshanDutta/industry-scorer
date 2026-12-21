@@ -3794,9 +3794,9 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
    * d.today.signals: what has changed since the analysis (Daily.deltas' triggers), for the gatekeeper to read later.
    */
   /**
-   * One industry's daily check (claims.js): its claims, pulled out of the analysis once (a quick call, only when the
-   * saved ones belong to an older analysis or calls), then checked against today's numbers by code, with each call
-   * by today's numbers. A spending stop or a failed call leaves the claims for tomorrow; the check runs on what's there.
+   * One industry's daily check (claims.js), code only: each call by today's numbers, and the analysis's claims (where
+   * they were pulled out) checked against today's numbers. Pulling claims out takes one quick Claude call per analysis,
+   * so the daily fetch does it only when asked (JOB_CLAIMS=1); the free daily check runs on what's there.
    */
   async function claimsStep(name, d, pack, day) {
     const sl = slug(name), ag = S.agents[sl]; if (!ag?.result) return;
@@ -3804,14 +3804,14 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const rec = { industry: d, macro: S.macroBy[sl] || null, research: { sentiment: pack?.sentiment || S.research[sl]?.sentiment || null }, agent: ag, reports };
     const outlook = indOutlook(name, ag.result), M = Claims.metrics(rec);
     let cl = d.claims;
-    if (!Claims.current(cl, rec, outlook?.provisional ? null : outlook) && S.sample && !day.stopped) {
+    if (JOB?.claims && !Claims.current(cl, rec, outlook?.provisional ? null : outlook) && S.sample && !day.stopped) {
       try {
         const raw = await sampleJson(Claims.extractPrompt(name, rec, M, today(), outlook?.provisional ? null : outlook), { modelTier: "default", cache: false, ...(JOB ? { jobStep: `Claims: ${name}` } : {}) });
         const fresh = Claims.clean(raw, M, { today: today(), made_for: Claims.fingerprint(rec, outlook?.provisional ? null : outlook) });
         if (fresh) { cl = fresh; day.made++; }
       } catch (e) { if (FATAL.has(e?.code)) throw e; if (STOP_CODES.has(e?.code)) day.stopped = true; else day.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
     }
-    if (!cl?.claims?.length) return;
+    if (cl?.claims?.length && !Claims.current(cl, rec, outlook?.provisional ? null : outlook)) cl = { ...cl, claims: [], figures: [], stale: true }; // from an older analysis: not checked
     let facts = []; try { facts = Brain.horizonFacts(d, today()); } catch {}
     cl = Claims.check(cl, M, { today: today(), outlook: outlook?.provisional ? null : outlook, facts });
     d.claims = jsonSafe(cl); day.checked++; day.broken += cl.status?.counts?.broken || 0; day.moved += Object.values(cl.status?.calls || {}).filter((x) => x.changed).length;
@@ -3876,6 +3876,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           // today's numbers. The claims are pulled out once per analysis (one quick call); every check is code.
           d.claims = old.claims || snap.industry?.claims || null;
           try { await claimsStep(name, d, pack, claimsDay); } catch (e) { if (FATAL.has(e?.code)) throw e; claimsDay.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
+          // The sector overview's row (scores, calls, valuation, returns) from today's numbers.
+          try { (dr.rows ||= {})[name] = overviewFor(name); } catch {}
           for (const k of Object.keys(totals)) totals[k] += d.today.counts[k] || 0;
           if (d.today.signals.length) signalled.push(name);
           await doFlush(name); dr.done.push(name);
@@ -3884,6 +3886,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           dr.failed.push(`${name} (${String(e?.message || e?.code || e).slice(0, 120)})`);
         } finally { dr.working.delete(name); dropFromMemory(name); }
       });
+      { const r0 = await secGet(sector); if (r0 && dr.rows) await idbPut(secKey(sector), jsonSafe({ ...r0, rows: { ...(r0.rows || {}), ...dr.rows }, fetched_at: new Date().toISOString() })); }
       dr.claims = claimsDay; console.log(`[claims] ${sector}: claims pulled out for ${claimsDay.made}, checked ${claimsDay.checked}; ${claimsDay.broken} broken, ${claimsDay.moved} calls moved by today's numbers${claimsDay.stopped ? "; the spending stop held the rest for tomorrow" : ""}${claimsDay.failed.length ? `; failed: ${claimsDay.failed.join("; ")}` : ""}`);
       S.notices = [{ kind: dr.failed.length ? "warn" : "info", text: `Daily fetch of ${sector}: ${dr.done.length} of ${have.length} industries, ${totals.companies} companies; ${totals.news} new headlines, ${totals.filings} 8-K filings, ${totals.earnings} earnings reports, ${totals.ratings} rating changes. Signals since the last analysis in ${signalled.length}${signalled.length ? ` (${signalled.join(", ")})` : ""}.${dr.failed.length ? ` Failed: ${dr.failed.join("; ")}.` : ""}` }];
     } catch (e) {
@@ -6939,7 +6942,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
    * day and moves each call by today's numbers. Broken and weakening claims first, then the calls, then the rest.
    */
   function holdsSection(d, ag) {
-    const cl = d.claims, st = cl?.status; if (!st?.rows || !cl.claims?.length) return "";
+    const cl = d.claims, st = cl?.status; if (!st?.rows) return "";
+    const any = cl.claims?.length > 0;
     const age = Math.round((Date.parse(today()) - Date.parse(st.date)) / 864e5), c = st.counts || {};
     const SEC = { calls: "The calls", verdict: "The verdict", drivers: "Drivers", scenarios: "Scenarios", debates: "Debates", macro: "Macro", world: "World events", trade: "Trade", regulation: "Regulation", cycle: "The cycle", valuation: "Valuation", estimates: "Estimates", positioning: "Positioning", risks: "Risks" };
     const v = (x, unit) => (!isNum(num(x)) ? "n/a" : `${unit === "$" ? "$" : ""}${Number(x).toLocaleString(undefined, { maximumFractionDigits: Math.abs(x) >= 100 ? 0 : 2 })}${unit === "%" ? "%" : unit === "x" ? "x" : unit && unit !== "$" ? ` ${unit}` : ""}`);
@@ -6959,6 +6963,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const figs = (st.figures || []).filter((f) => f.moved);
     const figBlock = figs.length ? `<h3>Numbers the report quotes, now</h3><ul class="hold-figs">${figs.map((f) => `<li><span class="q">“${esc(f.quote)}”</span> <span class="mono">→ now ${v(f.now, f.unit)}</span></li>`).join("")}</ul>` : "";
     const list = (xs, kind) => (xs.length ? `<ul class="hold-list">${xs.map((x) => card(x, kind)).join("")}</ul>` : "");
+    if (!any) return calls ? `<section class="panel" id="holds"><div class="panel-head"><h2>What still holds</h2></div><div class="small muted">${age <= 0 ? "Numbers checked today" : `Numbers checked ${age === 1 ? "yesterday" : `${age} days ago`}`}: every figure on this page is from the last daily check.</div>${calls}</section>` : "";
     const head = `<div class="small muted">${age <= 0 ? "Checked today" : `Checked ${age === 1 ? "yesterday" : `${age} days ago`}`} · ${cl.claims.length} claims pulled out of the analysis on ${esc(fmtShort(cl.made_on))}</div>
       <div class="today-chips">${[[c.broken, "broken", "neg"], [c.weakening, "weakening", "warn"], [c.holding, "holding", "pos"], [c.untested, "not testable by numbers", "neu"]].map(([n, l, k]) => `<span class="pill ${k}"><b>${n || 0}</b> ${l}</span>`).join("")}</div>`;
     const trail = (st.trail || []).length > 1 ? `<div class="small muted">Broken over the last ${st.trail.length} checks: ${st.trail.map((t) => t.broken).join(" → ")}</div>` : "";
@@ -10391,8 +10396,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 4 * 3600000)) ? x : null; };
   async function dailyRun() {
     if (dlyJob()) return;
-    if (!S.dlyConfirm) { S.dlyConfirm = true; renderPicker(); renderAdmin(); return; } // the first tap asks to confirm
-    S.dlyConfirm = false;
+    S.dlyConfirm = false; // code only: it costs nothing, so one tap starts it
     if (!(await ghCan())) { S.notices = [{ kind: "err", text: "Running the daily update needs this page open in Claude, with Claude Code Remote allowed for it." }]; renderAll(); return; }
     const db = await outlookDb(), at = new Date().toISOString();
     const req = { id: DLY_ID, kind: "daily", requested_at: at };
@@ -10421,16 +10425,14 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     dailyWatch();
     const on = dlyJob(), can = !!PF_TRIGGER && !!S.mcp;
     if (on) { const m = Math.max(0, Math.round((Date.now() - Date.parse(on.started_at || on.requested_at)) / 60000)); return `<button class="primary" disabled>${on.state === "queued" ? "Starting the daily update" : `Daily update running · ${m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`}</button>`; }
-    if (S.dlyConfirm) return `<button class="primary" data-daily-run="1" ${can ? "" : "disabled"}>Run it now (usually under $1; at most $25)</button><button data-daily-cancel="1">Cancel</button>`;
-    return `<button class="primary" data-daily-run="1" ${can ? "" : "disabled"} title="Every industry: today's data and news, its macro indicators, and what still holds in its analysis, checked against today's numbers. Nothing is rewritten.">Run daily update</button>`;
+    return `<button class="primary" data-daily-run="1" ${can ? "" : "disabled"} title="Every industry's numbers brought up to date (code only, no cost). Nothing is rewritten.">Run daily update</button>`;
   }
   /** What the daily update does, how it's going and how the last one went. */
   function dailyNote() {
     if (JOB) return "";
     const x = S.ghJobs?.[DLY_ID], on = dlyJob(), run = x?.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>.` : "";
-    const what = `Every industry gets today's prices, news, filings, earnings and rating changes, its macro indicators read again, and a check of what still holds: each claim in its analysis tested against today's numbers, and each call by today's numbers. Nothing is rewritten. It also runs by itself every day after the close.`;
+    const what = `Every industry gets today's numbers: prices and returns for its top 50, valuation, estimates, positioning, its macro indicators, the scores, Times like this, news, filings, earnings and rating changes, and each call by today's numbers. Code only, so it costs nothing, and nothing is rewritten. It also runs by itself every day after the close.`;
     if (on) return `<div class="notice info"><span><b>The daily update is running on GitHub</b> (usually about 1½ hours for every sector). Each sector comes in by itself when it's done, even if you leave this page.${run}</span></div>`;
-    if (S.dlyConfirm) return `<div class="notice info"><span>${what} The first run pulls each analysis's claims out once (a quick model, about $0.05 an industry); after that each day is code and costs nothing unless an analysis has changed. It stops at $25.</span></div>`;
     if (x?.state === "failed" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) return `<div class="notice err"><span><b>The last daily update didn't finish:</b> ${esc(String(x.result || "no reason given").replace(/\.$/, ""))}.${run}</span></div>`;
     if (x?.state === "done" && x.done_at) return `<div class="small muted">Last run by hand ${esc(ago(x.done_at))}.${run} ${what}</div>`;
     return `<div class="small muted">${what}</div>`;
