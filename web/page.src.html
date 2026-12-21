@@ -2572,6 +2572,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       earnings: [...doc.constituents].sort((a, b) => b.weight - a.weight).slice(0, 12).map((c) => { const m = Plan.earningsMoves((comp[c.symbol]?.earn || []).map((x) => x.date), prices[c.symbol], today()); return m ? { symbol: c.symbol, avg_abs: m.avg_abs, moves: m.moves, next: c.next || nextOf[c.symbol] || null } : null; }).filter(Boolean),
       top_levels: [...doc.constituents].sort((a, b) => b.weight - a.weight).slice(0, 8).map((c) => ({ symbol: c.symbol, ...(Plan.levels(prices[c.symbol]) || {}) })) });
     doc.credit = jsonSafe(Plan.credit({ cmdi, hyg: bench.factors?.credit ? { closes: bench.factors.credit.values } : null, ief: hraw.ief, companies: doc.constituents }));
+    // The analysis's claims (claims.js) carry over a refresh; the next daily check pulls them out again if the analysis changed.
+    const keptClaims = S.industries[slug(name)]?.claims; if (keptClaims) doc.claims = keptClaims;
     S.industries[slug(name)] = doc;
     // Score earlier calls on this industry with the prices just fetched, then the scorecard across every industry.
     await evaluateTrack(name, (sym) => prices[sym] || null, bench).catch(() => {});
@@ -3533,6 +3535,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           await refreshIndustry(name, bench, () => {}, fake);
           // The analysis is now up to date with today: the fetch's baseline goes; the day's "Today" digest stays.
           if (snap.industry?.today && !S.industries[sl].today) S.industries[sl].today = snap.industry.today;
+          // The claims stay until the next daily check (which pulls them out again if the update changed the calls).
+          if (snap.industry?.claims && !S.industries[sl].claims) S.industries[sl].claims = snap.industry.claims;
           await runResearchStep(name, { shared: false, run: null });
           // Macro: the same indicators as the full run, re-read today, under the same IDs (the reports cite them).
           const om = snap.macro;
@@ -3778,6 +3782,30 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
    * d.base keeps the date and prices the analysis last saw, so the next analysis update compares with those.
    * d.today.signals: what has changed since the analysis (Daily.deltas' triggers), for the gatekeeper to read later.
    */
+  /**
+   * One industry's daily check (claims.js): its claims, pulled out of the analysis once (a quick call, only when the
+   * saved ones belong to an older analysis or calls), then checked against today's numbers by code, with each call
+   * by today's numbers. A spending stop or a failed call leaves the claims for tomorrow; the check runs on what's there.
+   */
+  async function claimsStep(name, d, pack, day) {
+    const sl = slug(name), ag = S.agents[sl]; if (!ag?.result) return;
+    const reports = Object.fromEntries(["macro", "kpi", "trade", "regverdict", "world"].map((k) => [`${sl}--${k}`, rep(name, k)]).filter(([, v]) => v));
+    const rec = { industry: d, macro: S.macroBy[sl] || null, research: { sentiment: pack?.sentiment || S.research[sl]?.sentiment || null }, agent: ag, reports };
+    const outlook = indOutlook(name, ag.result), M = Claims.metrics(rec);
+    let cl = d.claims;
+    if (!Claims.current(cl, rec, outlook?.provisional ? null : outlook) && S.sample && !day.stopped) {
+      try {
+        const raw = await sampleJson(Claims.extractPrompt(name, rec, M, today(), outlook?.provisional ? null : outlook), { modelTier: "default", cache: false, ...(JOB ? { jobStep: `Claims: ${name}` } : {}) });
+        const fresh = Claims.clean(raw, M, { today: today(), made_for: Claims.fingerprint(rec, outlook?.provisional ? null : outlook) });
+        if (fresh) { cl = fresh; day.made++; }
+      } catch (e) { if (FATAL.has(e?.code)) throw e; if (STOP_CODES.has(e?.code)) day.stopped = true; else day.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
+    }
+    if (!cl?.claims?.length) return;
+    let facts = []; try { facts = Brain.horizonFacts(d, today()); } catch {}
+    cl = Claims.check(cl, M, { today: today(), outlook: outlook?.provisional ? null : outlook, facts });
+    d.claims = jsonSafe(cl); day.checked++; day.broken += cl.status?.counts?.broken || 0; day.moved += Object.values(cl.status?.calls || {}).filter((x) => x.changed).length;
+  }
+
   async function runFetch(sector, { names = null, concurrency = 4 } = {}) {
     if (busy() || !S.mcp) return;
     const dr = S.dailyRun = { sector, phase: "fetch", label: "Starting the daily fetch", done: [], quiet: [], revised: [], failed: [], sections: [], sectionsFailed: [], held: [], calls: 0, of: 0, working: new Set() };
@@ -3790,6 +3818,10 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       dr.label = "Market data, 8-K filings, earnings and the news wire (no Claude)";
       const bench = await refreshBenchmark();
       await detectEod();
+      // The macro catalog, so each industry's own indicators can be read again today (the claims test them).
+      await (async () => { let eodTools = []; if (S.eod) { try { const r = await S.mcp.listTools(EOD_SERVER); eodTools = ((r?.servers || []).find((x) => x.server === EOD_SERVER)?.tools || []).map((t) => t.name || t); } catch {} }
+        const isFatal = (e) => FATAL.has(e?.code) && e?.server !== EOD_SERVER; S.macroCat = await Macro.catalog(fmp, S.eod ? eodCall : null, { today: today(), isFatal, onStep: () => {}, eodTools }); S.macroCtx = { today: today(), isFatal, onStep: () => {}, eodTools }; })().catch((e) => { if (FATAL.has(e?.code)) throw e; console.warn("macro catalog", e); });
+      const claimsDay = { made: 0, checked: 0, broken: 0, moved: 0, stopped: false, failed: [] };
       const t0 = new Date(today() + "T00:00:00Z"); t0.setUTCDate(t0.getUTCDate() - 7);
       const [filings, earnings, wire] = await Promise.all([
         recent8Ks().catch(() => []),
@@ -3805,8 +3837,9 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           const snap = await idbGet("run:" + sl);
           if (!(await loadInto(name))) throw new Error("couldn't load the saved run");
           const old = S.industries[sl], prevFetch = Daily.prevState(snap, { fetch: true });
-          // The analysis's own baseline: kept from an earlier fetch, else taken now, before today's prices replace it.
-          const base = old.base || { as_of: Daily.prevState(snap).as_of, cons: Daily.prevState(snap).cons };
+          // The analysis's own baseline: kept from an earlier fetch, else taken now, before today's prices (and today's
+          // macro readings) replace it.
+          const base = old.base || { as_of: Daily.prevState(snap).as_of, cons: Daily.prevState(snap).cons, macro: Daily.prevState(snap).macro };
           await refreshIndustry(name, bench, () => {}, { name, cancel: false, ctls: new Set(), label: "", frac: 0 });
           const d = S.industries[sl];
           const pack = await Research.gather(fmp, S.eod ? eodCall : null, { today: today(), industry: name, constituents: d.constituents || [], isFatal: (e) => FATAL.has(e?.code) && e?.server !== EOD_SERVER, onStep: () => {} });
@@ -3820,6 +3853,18 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           const sinceAnalysis = Daily.deltas({ ...Daily.prevState(snap), as_of: base.as_of, cons: base.cons }, { ...cur, calendar: S.agents[sl]?.calendar, macroRows: [], relevance: {} }, today());
           d.base = base;
           d.today = jsonSafe(Daily.todayDigest(prevFetch, { ...cur, earnings, grades }, today(), sinceAnalysis.triggers));
+          // The industry's own macro indicators, read again today under the same IDs (the reports cite them).
+          const om = snap.macro;
+          if (om?.rows?.length && S.macroCat) {
+            const plan = { series: om.rows.map((r) => ({ key: r.key, group: r.group, label: r.label, reason: r.reason, phrases: r.phrases || [], tags: r.tags || [] })) };
+            const m = await Macro.fetchRows(fmp, S.eod ? eodCall : null, { ...S.macroCtx, onStep: () => {} }, S.macroCat, plan).catch((e) => { if (FATAL.has(e?.code)) throw e; return null; });
+            const byKey = {}; for (const r of m?.rows || []) (byKey[r.key] ||= []).push(r);
+            S.macroBy[sl] = { ...om, rows: om.rows.map((r) => { const n = (byKey[r.key] || []).shift(); return n ? { ...r, ...n, id: r.id } : r; }), as_of: today() };
+          }
+          // What still holds (claims.js): the analysis's claims checked against today's numbers, and each call by
+          // today's numbers. The claims are pulled out once per analysis (one quick call); every check is code.
+          d.claims = old.claims || snap.industry?.claims || null;
+          try { await claimsStep(name, d, pack, claimsDay); } catch (e) { if (FATAL.has(e?.code)) throw e; claimsDay.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
           for (const k of Object.keys(totals)) totals[k] += d.today.counts[k] || 0;
           if (d.today.signals.length) signalled.push(name);
           await doFlush(name); dr.done.push(name);
@@ -3828,6 +3873,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           dr.failed.push(`${name} (${String(e?.message || e?.code || e).slice(0, 120)})`);
         } finally { dr.working.delete(name); dropFromMemory(name); }
       });
+      dr.claims = claimsDay; console.log(`[claims] ${sector}: claims pulled out for ${claimsDay.made}, checked ${claimsDay.checked}; ${claimsDay.broken} broken, ${claimsDay.moved} calls moved by today's numbers${claimsDay.stopped ? "; the spending stop held the rest for tomorrow" : ""}${claimsDay.failed.length ? `; failed: ${claimsDay.failed.join("; ")}` : ""}`);
       S.notices = [{ kind: dr.failed.length ? "warn" : "info", text: `Daily fetch of ${sector}: ${dr.done.length} of ${have.length} industries, ${totals.companies} companies; ${totals.news} new headlines, ${totals.filings} 8-K filings, ${totals.earnings} earnings reports, ${totals.ratings} rating changes. Signals since the last analysis in ${signalled.length}${signalled.length ? ` (${signalled.join(", ")})` : ""}.${dr.failed.length ? ` Failed: ${dr.failed.join("; ")}.` : ""}` }];
     } catch (e) {
       S.notices = [{ kind: "err", text: `The daily fetch of ${sector} stopped: ${errText(e)}` }];

@@ -99,7 +99,8 @@ jobs:
           JOB_DAILY_INDUSTRIES: ${{ vars.FETCH_INDUSTRIES || '6' }}
           JOB_FETCH: "1"
           JOB_DAILY_ONLY: ${{ inputs.industries }}
-          CLAUDE_BUDGET_USD: "0.5"
+          # The daily check pulls each analysis's claims out once (about $0.03-0.06 an industry); everything else is code.
+          CLAUDE_BUDGET_USD: "2.25"
         run: |
           set +e
           node run.mjs --daily --sector "$SECTOR" --resume ../base/checkpoint.json.gz --out ../out --deadline-min 170
