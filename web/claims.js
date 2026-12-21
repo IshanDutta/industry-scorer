@@ -12,7 +12,8 @@
  *     broken; each quoted figure gets today's value.
  *   - liveCalls(): each 1M-12M call by today's numbers: the call, moved by how far code's starting point (the tested
  *     statistical model, past setups like today and the base rate) has moved since the claims were first checked, and
- *     by the claims behind that window that have broken. Nothing is rewritten; the analyst's call stays on the page.
+ *     by the claims behind that window that have broken (each at most one notch). Nothing is rewritten; the analyst's
+ *     call stays on the page.
  * Code only, apart from the one extraction prompt. Loads in Node for tests.
  */
 (function (root) {
@@ -161,7 +162,8 @@ Reply with ONLY this JSON:
     const out = {};
     for (const h of HZ) {
       const x = outlook?.calls?.[h]; if (!x || !SIGN[x.call]) continue;
-      const s0 = num(base?.start?.[h]), s1 = num(startNow?.[h]), code = isNum(s0) && isNum(s1) ? r2(s1 - s0, 2) : 0;
+      // Code's part moves the call at most one notch, and broken claims at most one more.
+      const s0 = num(base?.start?.[h]), s1 = num(startNow?.[h]), code = isNum(s0) && isNum(s1) ? r2(Math.max(-1, Math.min(1, s1 - s0)), 2) : 0;
       const broke = (claims || []).filter((c) => c.window === h && rows?.[c.id]?.status === "broken");
       const claim = r2(Math.max(-1, Math.min(1, broke.reduce((a, c) => a + (c.side === "bull" ? -0.5 : 0.5), 0))), 2);
       const score = SIGN[x.call] + code + claim, now = levelOf(score, Math.sign(SIGN[x.call]));

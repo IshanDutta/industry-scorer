@@ -54,4 +54,7 @@ assert(/1 broken/.test(C.summary(d2.status)) && /3M slightly bullish → slightl
 // new calls (a new outlook date) start a new base
 const d3 = C.check(d2, M2, { today: "2026-12-23", outlook: { ...outlook, date: "2026-12-23" }, facts: [{ h: "3M", base_up: 45 }] });
 assert.strictEqual(d3.base.date, "2026-12-23");
+// code's part moves a call at most one notch
+const big = C.liveCalls(outlook, { start: { "3M": 0 } }, { "3M": 2.5 }, [], {});
+assert.strictEqual(big["3M"].code, 1); assert.strictEqual(big["3M"].now, "bullish");
 console.log("claims tests passed");
