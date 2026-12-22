@@ -145,7 +145,7 @@ jobs:
           REDO_GAPS: ${{ inputs.redo_gaps }}
           ADD_NEW: ${{ inputs.add_new }}
         run: |
-          if git fetch -q origin exports 2>/dev/null && git show "FETCH_HEAD:runs/$SLUG.json.gz" > last.json.gz 2>/dev/null; then
+          if bash runner/tools/exports.sh get "runs/$SLUG.json.gz" last.json.gz; then
             if [ "$REDO_GAPS" = "true" ] || [ "$ADD_NEW" = "true" ] || node -e 'const j=JSON.parse(require("zlib").gunzipSync(require("fs").readFileSync("last.json.gz")));process.exit(j.finished?1:0)'; then
               mkdir -p resume && mv last.json.gz resume/checkpoint.json.gz && echo "Continuing the unfinished $SECTOR run (only what's left is done)."
             else echo "The last $SECTOR run finished; starting a new one."; fi
@@ -227,13 +227,7 @@ jobs:
         env:
           SLUG: ${{ steps.slug.outputs.slug }}
         run: |
-          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
-          for i in 1 2 3 4 5 6; do
-            rm -rf ex-wt; git fetch -q origin exports 2>/dev/null && git worktree add -q ex-wt FETCH_HEAD 2>/dev/null || { git worktree add -q --detach ex-wt HEAD && (cd ex-wt && git checkout -q --orphan tmp && git rm -rqf .); }
-            mkdir -p ex-wt/runs && cp out/checkpoint.json.gz "ex-wt/runs/$SLUG.json.gz"
-            (cd ex-wt && git add runs && { git diff --cached --quiet || git commit -qm "Latest $SECTOR (run ${{ github.run_id }})"; } && git push -q origin HEAD:refs/heads/exports) && break
-            git worktree remove --force ex-wt; sleep $((RANDOM % 20 + 5))
-          done
+          bash runner/tools/exports.sh put out/checkpoint.json.gz "runs/$SLUG.json.gz" "Latest $SECTOR (run ${{ github.run_id }})"
       - name: Continue in a new run
         if: steps.run.outputs.code == '75'
         env:

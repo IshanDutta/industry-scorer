@@ -93,7 +93,7 @@ jobs:
       - name: Get the latest results and the status branch
         run: |
           mkdir -p exp/runs
-          if git fetch -q origin exports 2>/dev/null; then for f in $(git ls-tree --name-only FETCH_HEAD runs/); do git show "FETCH_HEAD:$f" > "exp/$f"; done; fi
+          bash runner/tools/exports.sh get-dir runs exp/runs # only the latest save, not its history
           rm -rf st; if git fetch -q origin status 2>/dev/null; then git worktree add -q st FETCH_HEAD; else git worktree add -q --detach st HEAD && (cd st && git checkout -q --orphan status-tmp && git rm -rqf .); fi
       - name: Move the queue along and write the status
         env:

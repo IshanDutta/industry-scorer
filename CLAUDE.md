@@ -216,6 +216,9 @@ job ran out of time or for the history pass); `windows=true` runs only that pass
   analyses. `lib/sampler.mjs` calls the Anthropic API (prompt caching via `CACHE_MARK`, per-call token log).
 - `.github/workflows/portfolio.yml`: the job for one analysis or comparison. It always runs `--ref main`, so a change only
   reaches GitHub runs once it's merged.
+- `runner/tools/exports.sh`: how the jobs read and write the exports branch (`get`, `get-dir`, `runs`, `put`). The branch is
+  about 400 MB at its tip with a new copy of every sector on each save, so never `git fetch origin exports` in full (it took
+  13 minutes a step by Dec 2026); the helper fetches the tip's names only and downloads just the files asked for.
 - Branch `exports` (data, not code): `runs/<sector>.json.gz` (every industry run), `portfolios/<id>.json.gz` (each
   job's result: `cmp-*`, `co-*`, `fd-*`), `cache/indDigest.json.gz` and `cache/runs-lite.json.gz` (caches the jobs keep).
 
