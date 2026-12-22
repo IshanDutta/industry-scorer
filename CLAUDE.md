@@ -135,6 +135,18 @@ keeps the calls honest without rewriting anything (`web/claims.js`, `claimsStep`
   `PF_TRIGGER`, which starts `daily-fetch.yml` for every sector; the page pulls the sectors in when it's done
   (`dailyWatch`). The fetch also runs on its schedule every day.
 
+## Check for updates (an industry's button)
+
+**Check for updates** (`ckBtn`, `indCheck`) writes `pfjobs/ck-<industry>` (kind "check") and fires `PF_TRIGGER`; the
+task runs `daily-fetch.yml` for that industry with `review=true` (run name "Check <industry>", direct API mode, usually
+5-10 minutes), waits for it, and copies the industry's records back like an Update (`pack-industry.mjs`), so the page
+shows the result straight away (`ckWatch` → `indApply`, also re-read every 15 seconds). In the job, after the usual
+free fetch, `reviewStep` sets everything new since the analysis (`Daily.deltas` against `Daily.prevState`: news, world
+wire, filings, macro moves, passed events, code's triggers) against what each part says now (`Daily.sectionBrief`) and
+the quick model (`Daily.triagePrompt`, about $0.03) names each part that needs updating, how much and why, citing the
+new items (D IDs). Saved as `d.review`; the page shows it in **What needs updating** (`reviewSection`, open by default
+for two days) with "Update the analysis on GitHub" under it. Nothing is rewritten by the check.
+
 ## The Admin tab and the daily-check trial
 
 The **Admin** tab (`renderAdmin`, `adm*` functions in `page.src.html`, tab 7) shows what the GitHub jobs cost and what the
