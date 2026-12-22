@@ -155,7 +155,7 @@ async function main() {
     else if (env.JOB_REPAIR === "1") { log(`Repair of ${sector}: every industry's missing or cut-short parts written again (sections, rule books with the new fact-check, the lead analysis, the historian), by the same analysts`);
       await page.evaluate(([s, c, n]) => window.__industryScorer.repair(s, { concurrency: c, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), onlyNames]); }
     else if (env.JOB_FETCH === "1") { log(`Daily fetch of ${sector}: today's data, news, 8-K filings, rating changes and earnings for every industry's top 50 (code only, no Claude); the analysis isn't touched`);
-      await page.evaluate(([s, c, n]) => window.__industryScorer.fetch(s, { concurrency: c, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), onlyNames]); }
+      await page.evaluate(([s, c, n, rv]) => window.__industryScorer.fetch(s, { concurrency: c, review: rv, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), onlyNames, env.JOB_REVIEW === "1"]); }
     else if (env.JOB_WINDOWS === "1") { log(`Times like this for ${sector}: every industry, every window (1M, 3M, 6M, 1Y, 3Y, 5Y), with the historian's notes by ${sampler.models.default}`);
       await page.evaluate(([s, c, n]) => window.__industryScorer.windows(s, { concurrency: c, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), onlyNames]); }
     else if (env.JOB_LEAN === "1") { log(`The lean pass for ${sector}: every industry's lean from everything, by ${sampler.models.lead || "the lead model"}`);

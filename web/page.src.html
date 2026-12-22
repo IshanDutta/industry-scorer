@@ -3817,7 +3817,32 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     d.claims = jsonSafe(cl); day.checked++; day.broken += cl.status?.counts?.broken || 0; day.moved += Object.values(cl.status?.calls || {}).filter((x) => x.changed).length;
   }
 
-  async function runFetch(sector, { names = null, concurrency = 4 } = {}) {
+  /**
+   * Check for updates (an industry's button, review: true in the fetch): everything new since the analysis (today's
+   * numbers, the news, the world wire, filings, macro moves, events that passed) is set against what each part of the
+   * analysis says now, and the quick model names every part that needs updating and why, citing the new items. Saved
+   * as d.review; nothing is rewritten. One quick Claude call.
+   */
+  async function reviewStep(name, d, snap, cur) {
+    const sl = slug(name), ag = S.agents[sl]; if (!ag?.result) return;
+    const relevance = Object.fromEntries(Object.entries(rep(name, "macro")?.result?.indicators || {}).map(([id, v]) => [id, v?.relevance || ""]));
+    const x = Daily.deltas(Daily.prevState(snap), { ...cur, calendar: ag.calendar, macroRows: S.macroBy[sl]?.rows || [], relevance }, today());
+    const bodies = regBodies(name);
+    const brief = Daily.sectionBrief({ kpi: rep(name, "kpi")?.result, world: rep(name, "world")?.result, trade: rep(name, "trade")?.result, reg: rep(name, "reg")?.result, chain: rep(name, "chain")?.result, bodies: bodies.map((b) => b.name) });
+    const tri = await sampleJson(Daily.triagePrompt(name, ag.result, x, today(), brief), { modelTier: "quick", cache: false, ...(JOB ? { jobStep: `Check for updates: ${name}` } : {}) });
+    const IMP = ["high", "medium", "low"], seen = new Set();
+    const sections = (Array.isArray(tri?.sections) ? tri.sections : []).filter((r) => Daily.SECTIONS[r?.key] && !seen.has(r.key) && seen.add(r.key))
+      .map((r) => ({ key: r.key, label: Daily.SECTIONS[r.key].label, importance: IMP.includes(r.importance) ? r.importance : "medium", why: String(r.why || "").trim(), regulators: Array.isArray(r.regulators) ? r.regulators.slice(0, 8) : [] }))
+      .sort((a, b) => IMP.indexOf(a.importance) - IMP.indexOf(b.importance));
+    const items = [...(x.news || []), ...(x.world || []), ...(x.outcome || []), ...(x.filings || [])].map((i) => ({ id: i.id, kind: i.kind, date: i.date || "", source: i.source || "", title: i.title, url: i.url || "", symbol: i.symbol || "" }));
+    const calls = Object.entries(d.claims?.status?.calls || {}).filter(([, c]) => c.changed).map(([h, c]) => ({ h, then: c.then, now: c.now }));
+    d.review = jsonSafe({ date: today(), at: new Date().toISOString(), since: x.since, material: tri?.material === true, horizons: (tri?.horizons || []).filter((h) => Daily.HZ.includes(h)), why: String(tri?.why || "").trim(),
+      sections, current: Object.keys(Daily.SECTIONS).filter((k) => !seen.has(k)).map((k) => ({ key: k, label: Daily.SECTIONS[k].label })),
+      signals: x.triggers || [], calls, move: x.move, spy: x.spy, z: x.z, macro: (x.macro || []).map((m) => ({ label: m.label, value: m.value, prev: m.prev, unit: m.unit, relevance: m.relevance })),
+      passed: (x.passed || []).map((e) => ({ date: e.date, title: e.title, importance: e.importance })), items, counts: { news: (x.news || []).length, world: (x.world || []).length, filings: (x.filings || []).length } });
+  }
+
+  async function runFetch(sector, { names = null, concurrency = 4, review = false } = {}) {
     if (busy() || !S.mcp) return;
     const dr = S.dailyRun = { sector, phase: "fetch", label: "Starting the daily fetch", done: [], quiet: [], revised: [], failed: [], sections: [], sectionsFailed: [], held: [], calls: 0, of: 0, working: new Set() };
     try {
@@ -3878,6 +3903,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           try { await claimsStep(name, d, pack, claimsDay); } catch (e) { if (FATAL.has(e?.code)) throw e; claimsDay.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
           // The sector overview's row (scores, calls, valuation, returns) from today's numbers.
           try { (dr.rows ||= {})[name] = overviewFor(name); } catch {}
+          if (review) try { await reviewStep(name, d, snap, cur); } catch (e) { if (FATAL.has(e?.code)) throw e; d.review = jsonSafe({ date: today(), at: new Date().toISOString(), error: String(e?.message || e?.code || e).slice(0, 200) }); }
           for (const k of Object.keys(totals)) totals[k] += d.today.counts[k] || 0;
           if (d.today.signals.length) signalled.push(name);
           await doFlush(name); dr.done.push(name);
@@ -5683,14 +5709,15 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       <section class="hero">
         <div class="hero-row"><div style="display:grid;gap:4px"><span class="eyebrow">Industry analysis</span><h1>${esc(d.name)}</h1>
           <span class="small muted">${d.universe ? `${esc(d.sector)} sector${d.universe.rank ? ` · #${d.universe.rank} of ${d.universe.of} industries by total market cap` : ""} · ${d.universe.companies === 1 ? "its only company" : `top ${s.n_constituents} of ${d.universe.companies} companies`} (industry total ${cap(d.universe.total_market_cap)}) · ` : ""}${s.n_constituents === 1 ? "1 company" : `${s.n_constituents} companies`} · ${cap(s.total_market_cap)} total market cap · largest is ${esc(s.largest_company)} at ${pct(s.top1_weight, false, 0)} · prices as of ${esc(fmtDate(d.as_of))} · generated ${esc(ago(d.updated_at))}${S.storeError ? ` · couldn't save in this browser${S.storeErrorMsg ? ` (${esc(S.storeErrorMsg.slice(0, 80))})` : ""}` : S.savedAt[slug(d.name)] ? " · saved in this browser" : ""}${d.us_only ? " · US-headquartered only" : ""}</span>${freshLine(d.name, d.sector)}</div>
-          <div class="actions">${indUpdateBtn(d)}${S.sectorRec[d.sector]?.rows?.[d.name] ? `<button data-sector-view="${esc(d.sector)}" ${busy() ? "disabled" : ""}>← ${esc(d.sector)} overview</button>` : ""}<button id="run-full" title="Fetches and writes everything again from scratch, replacing the saved copy" ${canRun ? "" : "disabled"}>Run again</button></div></div>
-        ${notices}${indUpdateNotice(d)}${restoredBlock(d)}${progressBlock()}
+          <div class="actions">${ckBtn(d)}${indUpdateBtn(d)}${S.sectorRec[d.sector]?.rows?.[d.name] ? `<button data-sector-view="${esc(d.sector)}" ${busy() ? "disabled" : ""}>← ${esc(d.sector)} overview</button>` : ""}<button id="run-full" title="Fetches and writes everything again from scratch, replacing the saved copy" ${canRun ? "" : "disabled"}>Run again</button></div></div>
+        ${notices}${ckNotice(d)}${indUpdateNotice(d)}${restoredBlock(d)}${progressBlock()}
         ${s.notes ? `<div class="notice info">${esc(s.notes)}</div>` : ""}
         ${s.warnings ? `<div class="notice warn">${esc(s.warnings)}</div>` : ""}
       </section>
 
       <div class="shell">${sideNav(industryGroups(d))}<div class="stream">
       ${analysisPanel(d, ag, pack)}
+      ${reviewSection(d)}
       ${todaySection(d)}
       ${holdsSection(d, ag)}
       ${planSection(d, ag)}
@@ -6938,6 +6965,34 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
    * the analysis was last updated (the signals the gatekeeper reads). Nothing here is written by Claude.
    */
   /**
+   * What needs updating (Check for updates): every part of the analysis that something new since it was written changes,
+   * how much and why (the quick model's read, citing the new items), what's still current, and what changed in the
+   * numbers. Nothing is rewritten; Update does that.
+   */
+  function reviewSection(d) {
+    const r = d.review; if (!r?.date) return "";
+    const fresh = Date.now() - Date.parse(r.at || r.date) < 2 * 864e5;
+    if (r.error) return `<section class="panel" id="review"${fresh ? ' data-fold-default="open"' : ""}><div class="panel-head"><h2>What needs updating</h2></div><div class="notice err"><span>The last check (${esc(ago(r.at || r.date))}) couldn't read the news: ${esc(r.error)}. The numbers were still brought up to date. Press Check for updates to try again.</span></div></section>`;
+    const byId = Object.fromEntries((r.items || []).map((i) => [i.id, i]));
+    const cite = (t) => esc(t || "").replace(/\[((?:D\d+)(?:\s*,\s*D\d+)*)\]/g, (m, ids) => ids.split(/\s*,\s*/).map((id) => { const i = byId[id]; return i ? (i.url ? `<a class="cite" href="${esc(i.url)}" target="_blank" rel="noopener" title="${esc(i.title)}">${esc(id)}</a>` : `<span class="cite" title="${esc(i.title)}">${esc(id)}</span>`) : ""; }).join(""));
+    const IMP = { high: ["Needs updating", "neg"], medium: ["Worth updating", "warn"], low: ["Minor", "neu"] };
+    const pc1 = (x) => (isNum(num(x)) ? `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}%` : "n/a");
+    const head = `<div class="small muted">Checked ${esc(ago(r.at || r.date))} · since the analysis (${esc(fmtShort(r.since))}): the industry ${pc1(r.move)} against the S&P 500's ${pc1(r.spy)}; ${r.counts?.news || 0} new company headlines, ${r.counts?.world || 0} world headlines, ${r.counts?.filings || 0} 8-K filings</div>`;
+    const calls = `<div class="notice ${r.material ? "warn" : "info"}"><span><b>${r.material ? `The calls may need revisiting${r.horizons?.length ? ` (${r.horizons.map(esc).join(", ")})` : ""}` : "Nothing here changes the calls"}.</b> ${cite(r.why)}</span></div>`;
+    const parts = (r.sections || []).length ? `<ul class="hold-list">${r.sections.map((x) => { const [t, k] = IMP[x.importance] || IMP.medium;
+      return `<li class="hold-item ${x.importance === "high" ? "broken" : x.importance === "medium" ? "weakening" : "holding"}"><div class="hold-tags"><span class="pill ${k}">${t}</span> <b>${esc(x.label)}</b></div>
+        <div>${cite(x.why)}</div>${x.regulators?.length ? `<div class="small muted">Rule books: ${x.regulators.map(esc).join(", ")}</div>` : ""}</li>`; }).join("")}</ul>` : `<div class="small"><b>Every part is still current.</b> Nothing new since the analysis changes what it says.</div>`;
+    const moved = (r.calls || []).length ? `<div class="small"><b>Calls by today's numbers:</b> ${r.calls.map((c) => `${esc(c.h)} ${esc(Outlook.label(c.then))} → <b>${esc(Outlook.label(c.now))}</b>`).join(" · ")} <a href="#holds">why</a></div>` : "";
+    const sig = (r.signals || []).length ? `<div class="small"><b>What code flagged:</b>${ptList(r.signals.map(esc))}</div>` : "";
+    const cur = (r.current || []).length ? `<div class="small"><b>Still current:</b> ${r.current.map((x) => `<span class="pill pos">${esc(x.label)}</span>`).join(" ")}</div>` : "";
+    const mac = (r.macro || []).length ? `<details class="inner"><summary class="small"><b>Macro moves since the analysis (${r.macro.length})</b></summary><ul class="today-list">${r.macro.map((m) => `<li><b>${esc(m.label)}</b> ${esc(String(m.prev))}${esc(m.unit || "")} → <b>${esc(String(m.value))}${esc(m.unit || "")}</b>${m.relevance ? ` <span class="small muted">(${esc(m.relevance)} relevance)</span>` : ""}</li>`).join("")}</ul></details>` : "";
+    const news = (r.items || []).length ? `<details class="inner"><summary class="small"><b>What's new since the analysis (${r.items.length})</b></summary><ul class="today-list">${r.items.map((i) => `<li><div class="t"><span class="mono muted">${esc(i.id)}</span> ${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>` : esc(i.title)}</div><div class="small muted">${esc([i.source, fmtShort(i.date)].filter(Boolean).join(" · "))}</div></li>`).join("")}</ul></details>` : "";
+    const act = (r.sections || []).length && PF_TRIGGER && !JOB ? `<div class="actions"><button class="primary" data-ind-update="${esc(d.name)}" ${indJob(d.name) || busy() || !S.mcp ? "disabled" : ""}>Update the analysis on GitHub</button><span class="small muted">Rewrites the analysis with all of this (about $2.75, 20-40 minutes).</span></div>` : "";
+    return `<section class="panel" id="review"${fresh ? ' data-fold-default="open"' : ""}><div class="panel-head"><h2>What needs updating</h2></div>${head}${calls}
+      ${(r.sections || []).length ? `<h3>${r.sections.length} part${r.sections.length === 1 ? "" : "s"} to update</h3>` : ""}${parts}${moved}${sig}${cur}${mac}${news}
+      <div class="small muted">Every number on this page (prices, valuation, estimates, positioning, macro, scores) is from this check. The written analysis isn't changed until you update it.</div>${act}</section>`;
+  }
+  /**
    * What still holds (claims.js): the analysis isn't rewritten; code checks its claims against today's numbers every
    * day and moves each call by today's numbers. Broken and weakening claims first, then the calls, then the rest.
    */
@@ -7008,7 +7063,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   function industryGroups(d) {
     const has = (id) => true;
     return [{ label: "Snapshot", items: [["overview", "Verdict & calls"]] },
-      ...(d.today?.date || d.claims?.status ? [{ label: "Today", items: [...(d.today?.date ? [["today", "Today's moves & news"]] : []), ...(d.claims?.status ? [["holds", "What still holds"]] : [])] }] : []),
+      ...(d.review?.date || d.today?.date || d.claims?.status ? [{ label: "Today", items: [...(d.review?.date ? [["review", "What needs updating"]] : []), ...(d.today?.date ? [["today", "Today's moves & news"]] : []), ...(d.claims?.status ? [["holds", "What still holds"]] : [])] }] : []),
       { label: "Performance", items: [["performance", "Returns & times like this"]] },
       { label: "Plan & scores", items: [["plan", "Trade plan"], ["scores", "Scores"]] },
       { label: "Risk", items: [["risk", "Risk profile"]] },
@@ -10289,8 +10344,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       if (x?.state === "done" && x.path && (S.ghApplied ||= {})[id] !== x.path + "@" + x.done_at) await indApply(name, x);
       if (S.selected === name && (x?.state !== was || x?.state === "failed")) renderReport(); }, () => {}); } catch {}
   }
-  async function indApply(name, x) {
-    const id = indJobId(name); S.ghApplied[id] = x.path + "@" + x.done_at;
+  async function indApply(name, x, id = indJobId(name)) {
+    S.ghApplied[id] = x.path + "@" + x.done_at;
     try {
       const res = await jobRead(x, id); if (!res?.records?.["run:" + slug(name)] && !res?.records?.["run:" + fileSlug(name)]) throw new Error("the result is for another industry");
       const have = await idbGet("run:" + slug(name)).catch(() => null), got = res.records["run:" + slug(name)] || res.records["run:" + fileSlug(name)];
@@ -10299,8 +10354,60 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       if (_saveName) await flush();
       await importRecords({ format: "industry-scorer/results", ...res });
       if (res.sector) S.sectorRec[res.sector] = (await secGet(res.sector).catch(() => null)) || S.sectorRec[res.sector];
-      if (S.selected === name) { forget(name); await restore(name); S.notices = [{ kind: "info", text: `${name} was updated on GitHub (${fmtDate(x.done_at)}) and saved here.` }]; renderAll(); }
+      if (S.selected === name) { forget(name); await restore(name); S.notices = [{ kind: "info", text: id.startsWith("ck-") ? `${name} was checked on GitHub (${fmtDate(x.done_at)}): its numbers are up to date, and What needs updating says what's changed.` : `${name} was updated on GitHub (${fmtDate(x.done_at)}) and saved here.` }]; renderAll(); }
     } catch (e) { (S.ghJobs ||= {})[id] = { ...x, state: "failed", result: "GitHub's result couldn't be read: " + (e?.message || e) }; if (S.selected === name) renderReport(); }
+  }
+  // ============================================================= One industry's check for updates, on GitHub
+  /**
+   * Check for updates puts a request in the page's database (pfjobs/ck-<industry>) and fires the same task as Update;
+   * the task starts the daily fetch for that one industry with review on (daily-fetch.yml, run "Check <industry>"):
+   * every number brought up to date, the news, filings and macro since the analysis, and the quick model's read of
+   * which parts need updating and why (d.review, one quick call). The task copies the industry's records back and the
+   * page shows them right away (What needs updating). Nothing is rewritten.
+   */
+  const ckJobId = (name) => "ck-" + fileSlug(name).slice(0, 61);
+  const ckJob = (name) => { const x = S.ghJobs?.[ckJobId(name)], age = Date.now() - Date.parse(x?.started_at || x?.requested_at || 0);
+    return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 3 * 3600000)) ? x : null; };
+  async function indCheck(name) {
+    const d = S.industries[slug(name)] || {}, sector = d.sector || S.restored?.sector || S.agents[slug(name)]?.sector || null;
+    if (!sector) { S.notices = [{ kind: "err", text: `Couldn't tell which sector ${name} is in, so it can't be checked on GitHub yet.` }]; renderAll(); return; }
+    if (ckJob(name)) return;
+    if (!(await ghCan())) { S.notices = [{ kind: "err", text: "Checking on GitHub needs this page open in Claude, with Claude Code Remote allowed for it." }]; renderAll(); return; }
+    const db = await outlookDb(), id = ckJobId(name), at = new Date().toISOString();
+    const req = { id, kind: "check", industry: name, sector, file: `runs/${fileSlug(sector)}.json.gz`, requested_at: at };
+    const doc = { state: "queued", kind: "check", industry: name, sector, request: JSON.stringify(req), requested_at: at, started_at: null, done_at: null, result: null, path: null, run_url: null };
+    (S.ghJobs ||= {})[id] = doc; renderAll();
+    try { await db.doc("pfjobs/" + id).set(doc); ckWatch(name); ghTimer();
+      await S.mcp.callTool(PF_SERVER, "fire_trigger", { trigger_id: PF_TRIGGER, text: "ANALYZE " + id }, { cache: false }); }
+    catch (e) { const c = e?.code, why = c === "not_granted" || c === "declined" ? "this page isn't allowed to use Claude Code Remote: allow it when asked, then press it again" : e?.message || c || String(e);
+      S.ghJobs[id] = { ...doc, state: "failed", result: `Couldn't start it on GitHub (${why}).`, done_at: new Date().toISOString() };
+      await db.doc("pfjobs/" + id).set(S.ghJobs[id]).catch(() => {}); }
+    renderAll();
+  }
+  async function ckWatch(name) {
+    const id = ckJobId(name), db = await outlookDb().catch(() => null); if (!db || JOB || (S.ghWatched ||= {})[id]) return; S.ghWatched[id] = true;
+    if (!S.indTimer) S.indTimer = setInterval(() => { if (S.selected && (indJob(S.selected) || ckJob(S.selected))) renderReport(); }, 60000);
+    const seen = async (x) => { const was = S.ghJobs?.[id]?.state; (S.ghJobs ||= {})[id] = x;
+      if (x?.state === "running") ghTimer();
+      if (x?.state === "done" && x.path && (S.ghApplied ||= {})[id] !== x.path + "@" + x.done_at) await indApply(name, x, id);
+      if (S.selected === name && (x?.state !== was || x?.state === "failed")) renderReport(); };
+    try { db.doc("pfjobs/" + id).onSnapshot((snap) => seen(snap.exists ? snap.data() : null), () => {}); } catch {}
+    // A phone can drop the live listener: read it again every 15 seconds while it runs, and when the page comes back.
+    const poll = async () => { if (!ckJob(name)) return; try { const r = await db.doc("pfjobs/" + id).get(); await seen(r?.exists ? r.data() : null); } catch {} };
+    const t = setInterval(() => { if (ckJob(name)) poll(); }, 15000); document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); }); void t;
+  }
+  function ckBtn(d) {
+    if (JOB || !PF_TRIGGER) return "";
+    ckWatch(d.name);
+    const x = ckJob(d.name), m = x ? Math.max(0, Math.round((Date.now() - Date.parse(x.started_at || x.requested_at)) / 60000)) : 0;
+    return `<button class="${d.review?.date ? "" : "primary"}" data-ind-check="${esc(d.name)}" ${x || busy() || !S.mcp ? "disabled" : ""} title="On GitHub: every number brought up to date, the news, filings and macro since the analysis read, and which parts need updating and why (one quick Claude call, a few cents). Nothing is rewritten.">${x ? `Checking${m ? ` · ${m} min` : "…"}` : "Check for updates"}</button>`;
+  }
+  function ckNotice(d) {
+    const x = S.ghJobs?.[ckJobId(d.name)]; if (!x) return "";
+    const run = x.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>.` : "";
+    if (ckJob(d.name)) return `<div class="notice info"><span><b>Checking ${esc(d.name)} for updates on GitHub</b>: ${x.state === "queued" ? "starting the run" : "running"} (usually 5-10 minutes; longer if the daily check is running for this sector). The result appears here by itself.${run}</span></div>`;
+    if (x.state === "failed" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) return `<div class="notice err"><span><b>The last check didn't finish:</b> ${esc(String(x.result || "no reason given").replace(/\.$/, ""))}.${run} Press Check for updates to try again.</span></div>`;
+    return "";
   }
   function indUpdateBtn(d) {
     if (JOB || !PF_TRIGGER) return "";
@@ -14113,6 +14220,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (t.dataset.sectorRun) { if (S.sectorRec[t.dataset.sectorRun]?.finished_at && !confirm(`Analyze every ${t.dataset.sectorRun} industry again from scratch? The saved overview and runs are replaced as it goes.`)) return; runSector(t.dataset.sectorRun); return; }
     if (t.dataset.pullSector) { pullFromGithub(t.dataset.pullSector); return; }
     if (t.dataset.indUpdate) { indUpdate(t.dataset.indUpdate); return; }
+    if (t.dataset.indCheck) { indCheck(t.dataset.indCheck); return; }
     if (t.dataset.secUpdate) { secUpdate(t.dataset.secUpdate); return; }
     if (t.dataset.secCancel) { S.secConfirm = null; renderPicker(); return; }
     if (t.dataset.dailyRun) { dailyRun(); return; }
