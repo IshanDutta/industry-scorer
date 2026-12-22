@@ -12,7 +12,7 @@
 # Pulling claims out of the analyses costs one quick call each; it runs only with JOB_CLAIMS=1. The updated sectors go back to the exports branch; the page's copy task brings them in.
 # It shares each sector's queue with the daily update and the repairs, so they never overwrite each other.
 name: Daily fetch
-run-name: ${{ inputs.sector && format('Daily fetch of {0}', inputs.sector) || 'Daily fetch (every sector)' }}
+run-name: ${{ inputs.review && format('Check {0}', inputs.industries) || inputs.sector && format('Daily fetch of {0}', inputs.sector) || 'Daily fetch (every sector)' }}
 
 on:
   schedule:
@@ -27,6 +27,10 @@ on:
         description: "Only these industries, separated by semicolons (empty = every finished one)"
         required: false
         default: ""
+      review:
+        description: "Check for updates (an industry's button): after the fetch, the quick model reads everything new since the analysis and says which parts need updating, and why (one quick Claude call an industry)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write # to save the updated sectors in the exports branch
@@ -100,6 +104,9 @@ jobs:
           JOB_FMP_GAP_MS: ${{ vars.FMP_GAP_MS || '230' }}
           JOB_DAILY_INDUSTRIES: ${{ vars.FETCH_INDUSTRIES || '6' }}
           JOB_FETCH: "1"
+          JOB_REVIEW: ${{ inputs.review && '1' || '' }}
+          # A check for updates is waited on, so its one call goes straight to the API (not the slower half-price queue).
+          CLAUDE_MODE: ${{ inputs.review && 'direct' || 'batch' }}
           JOB_DAILY_ONLY: ${{ inputs.industries }}
           CLAUDE_BUDGET_USD: "0.5"
         run: |
