@@ -32,7 +32,7 @@
     // in d.base, so the next analysis update still compares with what the analysis last saw. fetch: compare with the
     // last fetch instead (for the day's "Today" digest).
     const plain = () => prevState({ ...rec, industry: { ...d, base: null, today: null } });
-    if (d.base && !fetch) return { ...plain(), as_of: d.base.as_of, cons: d.base.cons || {} };
+    if (d.base && !fetch) return { ...plain(), as_of: d.base.as_of, cons: d.base.cons || {}, ...(d.base.macro ? { macro: d.base.macro } : {}) };
     // "Today" lists every headline since the last fetch, whether or not the analysis has already read it: only what the
     // previous day's digest showed counts as seen.
     if (fetch) return { ...plain(), ...(d.today?.to ? { as_of: d.today.to } : {}), items: (d.today?.news || []).map((i) => lc(i.title).slice(0, 90)), filings: (d.today?.filings || []).map((f) => f.url) };

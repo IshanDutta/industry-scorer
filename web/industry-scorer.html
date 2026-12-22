@@ -199,6 +199,16 @@ tbody tr:last-child td { border-bottom: 0; }
 .retgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 @media (max-width: 760px) { .retgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 420px) { .retgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.hold-list { list-style: none; margin: 6px 0 10px; padding: 0; display: grid; gap: 8px; }
+.hold-item { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; background: var(--surface); }
+.hold-item.broken { border-left-color: var(--neg); } .hold-item.weakening { border-left-color: var(--warn, var(--accent)); } .hold-item.holding { border-left-color: var(--pos); }
+.hold-tags { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.hold-calls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 6px 0; }
+.hold-call { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 4px; background: var(--surface); }
+.hold-call.moved { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+@media (max-width: 720px) { .hold-calls { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hold-figs { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; } .hold-figs .q { color: var(--muted); }
+.live-fig { display: inline-block; margin: 0 2px 0 5px; padding: 0 6px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); font: 600 11px/1.6 var(--mono); white-space: nowrap; vertical-align: 1px; }
 .retcard { display: grid; gap: 2px; justify-items: center; padding: 10px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; transition: box-shadow .15s, border-color .15s; }
 .retcard:hover:not(:disabled) { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .retcard .eyebrow small { font-size: 9px; opacity: .7; text-transform: none; }
@@ -783,6 +793,7 @@ a.btnlink:hover { border-color: var(--accent); }
 .wf-axis { display: grid; grid-template-columns: minmax(0, 38%) 1fr 52px; gap: 10px; font-size: 10.5px; color: var(--muted); }
 .wf-axis div:nth-child(2) { display: flex; justify-content: space-between; }
 .why-list { display: grid; gap: 8px; }
+.why-now { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .why-item { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
 .why-item .amt { font: 700 15px var(--mono); }
 .why-item .share { height: 4px; border-radius: 2px; background: var(--line); margin-top: 4px; overflow: hidden; }
@@ -10077,7 +10088,7 @@ ${mark}${part0 === "money" && ctx.money ? `MONEY AND OWNERS (code; numbers need 
     // in d.base, so the next analysis update still compares with what the analysis last saw. fetch: compare with the
     // last fetch instead (for the day's "Today" digest).
     const plain = () => prevState({ ...rec, industry: { ...d, base: null, today: null } });
-    if (d.base && !fetch) return { ...plain(), as_of: d.base.as_of, cons: d.base.cons || {} };
+    if (d.base && !fetch) return { ...plain(), as_of: d.base.as_of, cons: d.base.cons || {}, ...(d.base.macro ? { macro: d.base.macro } : {}) };
     // "Today" lists every headline since the last fetch, whether or not the analysis has already read it: only what the
     // previous day's digest showed counts as seen.
     if (fetch) return { ...plain(), ...(d.today?.to ? { as_of: d.today.to } : {}), items: (d.today?.news || []).map((i) => lc(i.title).slice(0, 90)), filings: (d.today?.filings || []).map((f) => f.url) };
@@ -17037,6 +17048,216 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   else root.RbFix = RbFix;
 })(typeof window !== "undefined" ? window : globalThis);
 
+/**
+ * Keeping an industry's analysis accurate without rewriting it.
+ *
+ * The analysis is written once. After that, code keeps it honest every day:
+ *   - metrics(rec): every number the daily fetch refreshes (the industry's returns and setup, valuation, estimates,
+ *     quality, positioning, sentiment, credit, every macro indicator the report reads, the biggest companies), under
+ *     stable keys, in the units a reader sees (fractions as percent).
+ *   - The claims, pulled out of the analysis once (extractPrompt -> clean, one quick call per analysis): each
+ *     judgment the analysis rests on, with the measurable condition that would break it ({key, op, value}), and the
+ *     current-state figures its text quotes, each tied to a key.
+ *   - check(): each day, every claim is holding, weakening (the number has moved most of the way to its line) or
+ *     broken; each quoted figure gets today's value.
+ *   - liveCalls(): each 1M-12M call by today's numbers: the call, moved by how far code's starting point (the tested
+ *     statistical model, past setups like today and the base rate) has moved since the claims were first checked, and
+ *     by the claims behind that window that have broken (each at most one notch). Nothing is rewritten; the analyst's
+ *     call stays on the page.
+ * Code only, apart from the one extraction prompt. Loads in Node for tests.
+ */
+(function (root) {
+  "use strict";
+  const isNum = (x) => typeof x === "number" && Number.isFinite(x);
+  const num = (x) => (x === null || x === undefined || x === "" ? NaN : Number(x));
+  const trim = (s, k) => { s = String(s ?? "").replace(/\s+/g, " ").trim(); return s.length > k ? s.slice(0, k).replace(/\s+\S*$/, "") + "…" : s; };
+  const r2 = (x, d = 2) => (isNum(x) ? Math.round(x * 10 ** d) / 10 ** d : null);
+  const V = 1; // the claims' shape; bump when it changes so old ones are pulled out again
+
+  const LEVELS = ["strongly bearish", "bearish", "slightly bearish", "slightly bullish", "bullish", "strongly bullish"];
+  const SIGN = { "strongly bearish": -3, bearish: -2, "slightly bearish": -1, "slightly bullish": 1, bullish: 2, "strongly bullish": 3 };
+  const HZ = ["1M", "3M", "6M", "12M"];
+  const SECTIONS = ["calls", "verdict", "drivers", "scenarios", "debates", "macro", "world", "trade", "regulation", "cycle", "valuation", "estimates", "positioning", "risks"];
+
+  // ------------------------------------------------------------------ the numbers code refreshes every day
+  /** Every number the daily fetch refreshes, as {key: {label, value, unit}}; fractions are given in percent. */
+  function metrics(rec) {
+    const d = rec?.industry || {}, s = d.summary || {}, f = d.fund || {}, fw = d.forward || {}, pos = d.positioning || {}, pr = pos.price || {};
+    const out = {};
+    const put = (key, label, v, unit = "", pct = false) => { v = num(v); if (isNum(v)) out[key] = { label, value: r2(pct ? v * 100 : v, pct ? 2 : 3), unit: pct ? "%" : unit }; };
+    const lv = d.index?.levels || []; put("ind.level", "The industry index (level)", lv[lv.length - 1]);
+    for (const w of ["1M", "3M", "6M", "1Y"]) {
+      put(`ind.ret_${w}`, `The industry's ${w} return`, s[`ret_cw_${w}`], "", true);
+      put(`ind.vs_spy_${w}`, `The industry's ${w} return minus the S&P 500's`, s[`excess_cw_${w}`], "", true);
+      put(`ind.breadth_${w}`, `Share of its companies up over ${w}`, s[`breadth_${w}`], "", true);
+    }
+    put("ind.vol_1y", "Volatility, 1 year", s.vol_1y, "", true); put("ind.max_dd_1y", "Biggest fall, 1 year", s.max_dd_1y, "", true);
+    put("ind.rsi14", "RSI (14 days)", pr.rsi14); put("ind.vs200", "Distance from the 200-day average", pr.vs200, "", true); put("ind.from_high", "Distance from the 52-week high", pr.from_high, "", true);
+    put("val.pe", "P/E (trailing)", f.pe, "x"); put("val.fwd_pe", "Forward P/E", fw.fwd_pe, "x"); put("val.ev_ebitda", "EV/EBITDA", f.ev_ebitda, "x");
+    put("val.ps", "Price/sales", f.ps, "x"); put("val.pb", "Price/book", f.pb, "x"); put("val.div_yield", "Dividend yield", f.div_yield, "", true);
+    put("val.pe_vs_hist", "P/E against its own 5-year median", f.pe_vs_hist, "", true);
+    put("est.rev30", "EPS estimate revisions, 30 days", fw.rev30, "", true); put("est.rev90", "EPS estimate revisions, 90 days", fw.rev90, "", true);
+    put("est.breadth", "Revision breadth (up minus down, share)", fw.breadth, "", true); put("est.ntm_eps_growth", "Expected EPS growth, next 12 months", fw.ntm_eps_growth, "", true);
+    put("est.fy1_eps_growth", "Expected EPS growth, this fiscal year", fw.fy1_eps_growth, "", true);
+    put("q.op_margin", "Operating margin", f.op_margin, "", true); put("q.net_margin", "Net margin", f.net_margin, "", true); put("q.fcf_margin", "Free-cash margin", f.fcf_margin, "", true);
+    put("q.nd_ebitda", "Net debt / EBITDA", f.nd_ebitda, "x"); put("q.roic", "Return on invested capital", f.roic, "", true); put("q.int_cover", "Interest cover", f.int_cover, "x");
+    put("pos.short", "Short interest (cap-weighted share of float)", pos.short?.capw, "", true); put("pos.insider_sales_vs_norm", "Insider selling against normal", pos.insiders?.sales_vs_norm, "x");
+    put("sent.7d", "News sentiment, 7 days (-1 to 1)", rec?.research?.sentiment?.last_7d); put("sent.30d", "News sentiment, 30 days (-1 to 1)", rec?.research?.sentiment?.last_30d);
+    put("credit.hy_3m", "High-yield bonds against Treasuries, 3 months", d.credit?.hy_vs_treasuries_3m, "", true);
+    for (const r of rec?.macro?.rows || []) if (r?.id) put(`macro.${r.id}`, r.label || r.key || r.id, r.value, r.unit || "");
+    const top = (d.constituents || []).filter((c) => c?.symbol).sort((a, b) => num(b.weight) - num(a.weight)).slice(0, 15);
+    for (const c of top) {
+      const k = `co.${c.symbol}`, nm = trim(c.name || c.symbol, 40);
+      put(`${k}.px`, `${c.symbol} (${nm}) share price`, c.px, "$"); put(`${k}.ret_3M`, `${c.symbol} 3M return`, c.ret_3M, "", true);
+      put(`${k}.fwd_pe`, `${c.symbol} forward P/E`, c.fwd_pe, "x"); put(`${k}.rev30`, `${c.symbol} EPS revisions, 30 days`, c.rev30, "", true);
+    }
+    return out;
+  }
+  const fmtV = (m) => (m ? `${m.unit === "$" ? "$" : ""}${m.value}${m.unit && m.unit !== "$" ? (m.unit === "%" ? "%" : ` ${m.unit}`) : ""}` : "n/a");
+  const menuText = (M) => Object.entries(M).map(([k, m]) => `${k} | ${m.label}: ${fmtV(m)}`).join("\n");
+
+  // ------------------------------------------------------------------ pulling the claims out, once per analysis
+  /** The analysis as the reader sees it, cut to what its claims live in (the lead's work and the reports' headlines). */
+  function analysisText(rec, outlook) {
+    const res = rec?.agent?.result || {}, R = (k) => Object.entries(rec?.reports || {}).find(([key]) => key.endsWith("--" + k))?.[1]?.result || null;
+    const L = [];
+    const add = (h, t, k = 1200) => { t = trim(t, k); if (t) L.push(`[${h}] ${t}`); };
+    add("verdict", res.headline, 600); add("verdict", res.summary, 1500); add("verdict", res.thesis, 2500);
+    if (res.opportunity) add("verdict", `Opportunity: ${res.opportunity.verdict || ""}. ${res.opportunity.headline || ""} ${res.opportunity.why || ""}`, 1500);
+    for (const x of (res.drivers || []).slice(0, 8)) add("drivers", `${x.title}: ${x.direction || ""}, ${x.horizon || ""}. ${x.text}`, 700);
+    for (const x of (res.debates || []).slice(0, 6)) add("debates", `${x.question} Bull: ${x.bull} Bear: ${x.bear} ${x.lean ? `Leans ${x.lean}.` : ""}`, 900);
+    for (const k of ["bull", "base", "bear"]) { const x = res.scenarios?.[k]; if (x) add("scenarios", `${k} (${x.probability ?? "?"}%): ${x.narrative} Triggers: ${(x.triggers || []).join("; ")}`, 1000); }
+    const oc = outlook?.calls || {};
+    for (const h of HZ) { const x = oc[h]; if (x) add(`calls ${h}`, `${x.call}. ${x.why || ""} For: ${(x.for || []).join("; ")} Against: ${(x.against || []).join("; ")} Flips if: ${x.flips_it || ""}`, 2000);
+      else if (res.horizons?.[h]) { const y = res.horizons[h]; add(`calls ${h}`, `${y.call}. ${y.drivers || y.why || ""} ${y.wrong_if || y.what_would_make_it_wrong || ""}`, 1200); } }
+    for (const x of res.change_mind || []) add("change of view", x, 400);
+    for (const x of (res.watch || []).slice(0, 10)) add("watch", x, 300);
+    for (const x of (res.risks || []).slice(0, 8)) add("risks", x?.text || x, 300);
+    for (const x of (res.catalysts || []).slice(0, 8)) add("catalysts", x?.text || x, 300);
+    const m = R("macro"); if (m) add("macro", `${m.regime || ""}: ${m.headline || ""} ${m.summary || ""} Flips if: ${typeof m.flip === "string" ? m.flip : JSON.stringify(m.flip || "")}`, 1500);
+    const k = R("kpi"); if (k) add("cycle", `${k.cycle_position || ""}: ${k.cycle_text || ""} ${k.summary || ""}`, 1200);
+    const t = R("trade"); if (t?.verdict) add("trade", typeof t.verdict === "string" ? t.verdict : `${t.verdict.rating || t.verdict.stance || ""}: ${t.verdict.summary || t.verdict.headline || ""}`, 800);
+    const g = R("regverdict"); if (g) add("regulation", `${g.stance || ""} (${g.intensity || ""}): ${g.headline || ""} ${g.summary || ""}`, 1000);
+    const w = R("world"); for (const x of (w?.dives || []).slice(0, 5)) add("world", `${x.title || x.situation || ""}: ${x.stance || x.impact || ""} ${x.summary || x.now || ""}`, 500);
+    return L.join("\n");
+  }
+  function extractPrompt(name, rec, M, today, outlook) {
+    return `You keep an investment analysis of the US "${name}" industry accurate without rewriting it. Today is ${today}. Below are the analysis (each line tagged with where it comes from) and every number code refreshes each day, by key.
+
+Pull out:
+1. "claims": the 12-30 judgments the analysis rests on: each window's call and what it hinges on, the drivers, the scenarios' triggers, where the debates lean, the macro, trade and regulatory reads, the cycle, valuation and estimates, and every "change of view" condition. For each, the condition that would BREAK it, written as a test on ONE key from the list, in the list's units ("breaks": {"key", "op": "above" | "below", "value"}). Use the analysis's own lines where it gives them (e.g. "gold below $3,500" -> {"key": "macro.I17", "op": "below", "value": 3500}); otherwise set the line where the claim would plainly stop holding. The test must NOT already be true today (check the list). When no listed number can test a claim (an event, a ruling, a company's guidance), set "breaks": null and say in "breaks_text" what would break it.
+2. "figures": up to 30 current-state numbers the text quotes that a listed key measures (a level, a yield, a multiple, a return): the exact characters as written ("quote", 4-60 characters, copied exactly, e.g. "gold is $3,804" or "P/E is 11.5"), the key, and the number as written in the list's units ("value"). Skip numbers that describe the past or a forecast.
+
+Rules: use only keys from the list; copy quotes exactly; one sentence per claim, in plain words, as the analysis makes it; "side" is which way the claim leans for the industry; "window" is 1M, 3M, 6M or 12M when the claim is about one window, else "".
+
+## THE ANALYSIS
+${analysisText(rec, outlook)}
+
+## THE NUMBERS CODE REFRESHES EVERY DAY (key | what it is: today's value)
+${menuText(M)}
+
+Reply with ONLY this JSON:
+{"claims": [{"section": "${SECTIONS.join(" | ")}", "window": "1M | 3M | 6M | 12M | ", "side": "bull | bear", "claim": "one sentence", "breaks": {"key": "a key from the list", "op": "above | below", "value": 0} , "breaks_text": "one short sentence: what would prove it wrong", "dated": "YYYY-MM-DD when it hinges on a dated event, else empty"}],
+ "figures": [{"quote": "exact text", "key": "a key from the list", "value": 0}]}`;
+  }
+  /** The extraction's answer, checked: only listed keys, tests not already broken, quotes kept as written. */
+  function clean(raw, M, { today, made_for = null } = {}) {
+    if (!raw || typeof raw !== "object") return null;
+    const claims = [], figures = [], seen = new Set();
+    for (const c of (Array.isArray(raw.claims) ? raw.claims : []).slice(0, 40)) {
+      const text = trim(c?.claim, 400); if (!text || seen.has(text.toLowerCase())) continue; seen.add(text.toLowerCase());
+      let t = c.breaks && typeof c.breaks === "object" ? { key: String(c.breaks.key || ""), op: c.breaks.op === "above" ? "above" : c.breaks.op === "below" ? "below" : "", value: num(c.breaks.value) } : null;
+      if (t && (!M[t.key] || !t.op || !isNum(t.value))) t = null;
+      // A test that is already true today isn't a test of what comes next.
+      if (t && (t.op === "above" ? M[t.key].value > t.value : M[t.key].value < t.value)) t = null;
+      claims.push({ id: "C" + (claims.length + 1), section: SECTIONS.includes(c.section) ? c.section : "verdict", window: HZ.includes(c.window) ? c.window : "",
+        side: c.side === "bear" ? "bear" : "bull", claim: text, test: t ? { ...t, then: M[t.key].value, label: M[t.key].label, unit: M[t.key].unit } : null,
+        breaks_text: trim(c.breaks_text, 300), dated: /^\d{4}-\d{2}-\d{2}$/.test(String(c.dated || "")) ? c.dated : "" });
+    }
+    const fq = new Set();
+    for (const f of (Array.isArray(raw.figures) ? raw.figures : []).slice(0, 40)) {
+      const quote = String(f?.quote || "").replace(/\s+/g, " ").trim(); if (quote.length < 4 || quote.length > 80 || fq.has(quote) || !M[f?.key] || !/\d/.test(quote)) continue;
+      fq.add(quote); figures.push({ quote, key: f.key, then: isNum(num(f.value)) ? num(f.value) : M[f.key].value, label: M[f.key].label, unit: M[f.key].unit });
+    }
+    if (!claims.length) return null;
+    return { v: V, made_on: today || null, made_for, claims, figures };
+  }
+
+  // ------------------------------------------------------------------ every day: what still holds
+  /** One claim against today: broken (its line is crossed), weakening (most of the way there), holding, or untested. */
+  function checkOne(c, M) {
+    const t = c.test; if (!t) return { status: "untested" };
+    const m = M[t.key]; if (!m) return { status: "untested", why: "the number isn't available today" };
+    const now = m.value, crossed = t.op === "above" ? now > t.value : now < t.value;
+    if (crossed) return { status: "broken", now };
+    const gap0 = Math.abs(t.then - t.value), gap = Math.abs(now - t.value), toward = t.op === "above" ? now > t.then : now < t.then;
+    const used = gap0 > 0 ? 1 - gap / gap0 : 0;
+    return { status: toward && used >= 0.6 ? "weakening" : "holding", now, used: r2(Math.max(0, used), 2) };
+  }
+  /** The industry's code starting point for each window, on the calls' -3..+3 scale, from the chance it ends higher. */
+  function indStart(facts) {
+    const out = {};
+    for (const f of facts || []) {
+      const ps = [num(f?.anchor?.abs?.prob_up), num(f?.like?.pos), num(f?.base_up)].filter(isNum);
+      if (ps.length) out[f.h] = r2(Math.max(-3, Math.min(3, (ps.reduce((a, x) => a + x, 0) / ps.length / 100 - 0.5) * 10)), 2);
+    }
+    return out;
+  }
+  const levelOf = (s, fallbackSign) => { const sg = s > 0 ? 1 : s < 0 ? -1 : fallbackSign || 1, a = Math.abs(s); const k = a < 1.5 ? 1 : a < 2.5 ? 2 : 3; return LEVELS.find((l) => SIGN[l] === sg * k); };
+  /**
+   * Each window's call by today's numbers. outlook: the calls on the page; base: {start, date, call_date} from the day
+   * the claims were first checked; startNow: indStart(today's facts); rows: today's claim checks.
+   */
+  function liveCalls(outlook, base, startNow, claims, rows) {
+    const out = {};
+    for (const h of HZ) {
+      const x = outlook?.calls?.[h]; if (!x || !SIGN[x.call]) continue;
+      // Code's part moves the call at most one notch, and broken claims at most one more.
+      const s0 = num(base?.start?.[h]), s1 = num(startNow?.[h]), code = isNum(s0) && isNum(s1) ? r2(Math.max(-1, Math.min(1, s1 - s0)), 2) : 0;
+      const broke = (claims || []).filter((c) => c.window === h && rows?.[c.id]?.status === "broken");
+      const claim = r2(Math.max(-1, Math.min(1, broke.reduce((a, c) => a + (c.side === "bull" ? -0.5 : 0.5), 0))), 2);
+      const score = SIGN[x.call] + code + claim, now = levelOf(score, Math.sign(SIGN[x.call]));
+      out[h] = { then: x.call, now, changed: now !== x.call, score: r2(score, 2), code, claim, broken: broke.map((c) => c.id), start_then: isNum(s0) ? s0 : null, start_now: isNum(s1) ? s1 : null };
+    }
+    return out;
+  }
+  /**
+   * Today's check of the whole analysis. cl: the saved claims ({claims, figures, base?}); M: metrics(rec) today;
+   * outlook: the calls on the page; facts: Brain.horizonFacts(doc, today). Returns cl with base set the first time and
+   * a fresh status: {date, rows, figures, calls, counts}; the last 30 days' counts are kept in status.trail.
+   */
+  function check(cl, M, { today, outlook = null, facts = [] } = {}) {
+    // With no claims pulled out (the free daily check), it still keeps each call by today's numbers.
+    cl = cl || { v: V, made_on: null, made_for: null, claims: [], figures: [] };
+    const startNow = indStart(facts);
+    const base = cl.base && cl.base.call_date === (outlook?.date || null) ? cl.base : { start: startNow, date: today, call_date: outlook?.date || null };
+    const rows = Object.fromEntries(cl.claims.map((c) => [c.id, checkOne(c, M)]));
+    const prev = cl.status?.rows || {};
+    for (const [id, r] of Object.entries(rows)) { const p = prev[id]; r.since = p && p.status === r.status ? p.since || cl.status?.date || today : today; }
+    const figures = (cl.figures || []).map((f) => { const m = M[f.key]; const now = m ? m.value : null;
+      const moved = isNum(now) && isNum(f.then) ? (f.unit === "%" ? Math.abs(now - f.then) >= 0.1 : f.then !== 0 && Math.abs(now / f.then - 1) >= 0.01) : false;
+      return { quote: f.quote, key: f.key, then: f.then, now, unit: f.unit, moved }; });
+    const counts = { holding: 0, weakening: 0, broken: 0, untested: 0 }; for (const r of Object.values(rows)) counts[r.status]++;
+    const calls = outlook ? liveCalls(outlook, base, startNow, cl.claims, rows) : {};
+    const trail = [...(cl.status?.trail || []).filter((t) => t.date !== today), { date: today, ...counts, moved: Object.values(calls).filter((c) => c.changed).length }].slice(-30);
+    return { ...cl, base, status: { date: today, rows, figures, calls, counts, trail } };
+  }
+  /** Whether the saved claims belong to this analysis (they're pulled out again when the analysis or its calls change). */
+  const fingerprint = (rec, outlook) => { const res = rec?.agent?.result || {}; return `${res.daily?.date || rec?.agent?.as_of || ""}|${outlook?.date || ""}|${String(res.headline || "").slice(0, 40)}`; };
+  const current = (cl, rec, outlook) => !!(cl?.v === V && cl.claims?.length && cl.made_for === fingerprint(rec, outlook));
+
+  /** A short plain read of the day's check, for the page and the job's log. */
+  function summary(st) {
+    if (!st) return "";
+    const c = st.counts || {}, moved = Object.entries(st.calls || {}).filter(([, x]) => x.changed).map(([h, x]) => `${h} ${x.then} → ${x.now}`);
+    return `${c.holding || 0} holding, ${c.weakening || 0} weakening, ${c.broken || 0} broken${c.untested ? `, ${c.untested} not testable by numbers` : ""}${moved.length ? `; by today's numbers ${moved.join(", ")}` : "; every call stands"}.`;
+  }
+
+  const Claims = { V, LEVELS, SIGN, SECTIONS, metrics, menuText, fmtV, analysisText, extractPrompt, clean, checkOne, indStart, levelOf, liveCalls, check, fingerprint, current, summary };
+  if (typeof module !== "undefined" && module.exports) module.exports = Claims;
+  else root.Claims = Claims;
+})(typeof window !== "undefined" ? window : globalThis);
+
 </script>
 <script>
 (() => {
@@ -17788,6 +18009,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       earnings: [...doc.constituents].sort((a, b) => b.weight - a.weight).slice(0, 12).map((c) => { const m = Plan.earningsMoves((comp[c.symbol]?.earn || []).map((x) => x.date), prices[c.symbol], today()); return m ? { symbol: c.symbol, avg_abs: m.avg_abs, moves: m.moves, next: c.next || nextOf[c.symbol] || null } : null; }).filter(Boolean),
       top_levels: [...doc.constituents].sort((a, b) => b.weight - a.weight).slice(0, 8).map((c) => ({ symbol: c.symbol, ...(Plan.levels(prices[c.symbol]) || {}) })) });
     doc.credit = jsonSafe(Plan.credit({ cmdi, hyg: bench.factors?.credit ? { closes: bench.factors.credit.values } : null, ief: hraw.ief, companies: doc.constituents }));
+    // The analysis's claims (claims.js) carry over a refresh; the next daily check pulls them out again if the analysis changed.
+    const keptClaims = S.industries[slug(name)]?.claims; if (keptClaims) doc.claims = keptClaims;
     S.industries[slug(name)] = doc;
     // Score earlier calls on this industry with the prices just fetched, then the scorecard across every industry.
     await evaluateTrack(name, (sym) => prices[sym] || null, bench).catch(() => {});
@@ -18749,6 +18972,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
           await refreshIndustry(name, bench, () => {}, fake);
           // The analysis is now up to date with today: the fetch's baseline goes; the day's "Today" digest stays.
           if (snap.industry?.today && !S.industries[sl].today) S.industries[sl].today = snap.industry.today;
+          // The claims stay until the next daily check (which pulls them out again if the update changed the calls).
+          if (snap.industry?.claims && !S.industries[sl].claims) S.industries[sl].claims = snap.industry.claims;
           await runResearchStep(name, { shared: false, run: null });
           // Macro: the same indicators as the full run, re-read today, under the same IDs (the reports cite them).
           const om = snap.macro;
@@ -18994,6 +19219,30 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
    * d.base keeps the date and prices the analysis last saw, so the next analysis update compares with those.
    * d.today.signals: what has changed since the analysis (Daily.deltas' triggers), for the gatekeeper to read later.
    */
+  /**
+   * One industry's daily check (claims.js), code only: each call by today's numbers, and the analysis's claims (where
+   * they were pulled out) checked against today's numbers. Pulling claims out takes one quick Claude call per analysis,
+   * so the daily fetch does it only when asked (JOB_CLAIMS=1); the free daily check runs on what's there.
+   */
+  async function claimsStep(name, d, pack, day) {
+    const sl = slug(name), ag = S.agents[sl]; if (!ag?.result) return;
+    const reports = Object.fromEntries(["macro", "kpi", "trade", "regverdict", "world"].map((k) => [`${sl}--${k}`, rep(name, k)]).filter(([, v]) => v));
+    const rec = { industry: d, macro: S.macroBy[sl] || null, research: { sentiment: pack?.sentiment || S.research[sl]?.sentiment || null }, agent: ag, reports };
+    const outlook = indOutlook(name, ag.result), M = Claims.metrics(rec);
+    let cl = d.claims;
+    if (JOB?.claims && !Claims.current(cl, rec, outlook?.provisional ? null : outlook) && S.sample && !day.stopped) {
+      try {
+        const raw = await sampleJson(Claims.extractPrompt(name, rec, M, today(), outlook?.provisional ? null : outlook), { modelTier: "default", cache: false, ...(JOB ? { jobStep: `Claims: ${name}` } : {}) });
+        const fresh = Claims.clean(raw, M, { today: today(), made_for: Claims.fingerprint(rec, outlook?.provisional ? null : outlook) });
+        if (fresh) { cl = fresh; day.made++; }
+      } catch (e) { if (FATAL.has(e?.code)) throw e; if (STOP_CODES.has(e?.code)) day.stopped = true; else day.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
+    }
+    if (cl?.claims?.length && !Claims.current(cl, rec, outlook?.provisional ? null : outlook)) cl = { ...cl, claims: [], figures: [], stale: true }; // from an older analysis: not checked
+    let facts = []; try { facts = Brain.horizonFacts(d, today()); } catch {}
+    cl = Claims.check(cl, M, { today: today(), outlook: outlook?.provisional ? null : outlook, facts });
+    d.claims = jsonSafe(cl); day.checked++; day.broken += cl.status?.counts?.broken || 0; day.moved += Object.values(cl.status?.calls || {}).filter((x) => x.changed).length;
+  }
+
   async function runFetch(sector, { names = null, concurrency = 4 } = {}) {
     if (busy() || !S.mcp) return;
     const dr = S.dailyRun = { sector, phase: "fetch", label: "Starting the daily fetch", done: [], quiet: [], revised: [], failed: [], sections: [], sectionsFailed: [], held: [], calls: 0, of: 0, working: new Set() };
@@ -19006,6 +19255,10 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       dr.label = "Market data, 8-K filings, earnings and the news wire (no Claude)";
       const bench = await refreshBenchmark();
       await detectEod();
+      // The macro catalog, so each industry's own indicators can be read again today (the claims test them).
+      await (async () => { let eodTools = []; if (S.eod) { try { const r = await S.mcp.listTools(EOD_SERVER); eodTools = ((r?.servers || []).find((x) => x.server === EOD_SERVER)?.tools || []).map((t) => t.name || t); } catch {} }
+        const isFatal = (e) => FATAL.has(e?.code) && e?.server !== EOD_SERVER; S.macroCat = await Macro.catalog(fmp, S.eod ? eodCall : null, { today: today(), isFatal, onStep: () => {}, eodTools }); S.macroCtx = { today: today(), isFatal, onStep: () => {}, eodTools }; })().catch((e) => { if (FATAL.has(e?.code)) throw e; console.warn("macro catalog", e); });
+      const claimsDay = { made: 0, checked: 0, broken: 0, moved: 0, stopped: false, failed: [] };
       const t0 = new Date(today() + "T00:00:00Z"); t0.setUTCDate(t0.getUTCDate() - 7);
       const [filings, earnings, wire] = await Promise.all([
         recent8Ks().catch(() => []),
@@ -19021,8 +19274,9 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
           const snap = await idbGet("run:" + sl);
           if (!(await loadInto(name))) throw new Error("couldn't load the saved run");
           const old = S.industries[sl], prevFetch = Daily.prevState(snap, { fetch: true });
-          // The analysis's own baseline: kept from an earlier fetch, else taken now, before today's prices replace it.
-          const base = old.base || { as_of: Daily.prevState(snap).as_of, cons: Daily.prevState(snap).cons };
+          // The analysis's own baseline: kept from an earlier fetch, else taken now, before today's prices (and today's
+          // macro readings) replace it.
+          const base = old.base || { as_of: Daily.prevState(snap).as_of, cons: Daily.prevState(snap).cons, macro: Daily.prevState(snap).macro };
           await refreshIndustry(name, bench, () => {}, { name, cancel: false, ctls: new Set(), label: "", frac: 0 });
           const d = S.industries[sl];
           const pack = await Research.gather(fmp, S.eod ? eodCall : null, { today: today(), industry: name, constituents: d.constituents || [], isFatal: (e) => FATAL.has(e?.code) && e?.server !== EOD_SERVER, onStep: () => {} });
@@ -19036,6 +19290,20 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
           const sinceAnalysis = Daily.deltas({ ...Daily.prevState(snap), as_of: base.as_of, cons: base.cons }, { ...cur, calendar: S.agents[sl]?.calendar, macroRows: [], relevance: {} }, today());
           d.base = base;
           d.today = jsonSafe(Daily.todayDigest(prevFetch, { ...cur, earnings, grades }, today(), sinceAnalysis.triggers));
+          // The industry's own macro indicators, read again today under the same IDs (the reports cite them).
+          const om = snap.macro;
+          if (om?.rows?.length && S.macroCat) {
+            const plan = { series: om.rows.map((r) => ({ key: r.key, group: r.group, label: r.label, reason: r.reason, phrases: r.phrases || [], tags: r.tags || [] })) };
+            const m = await Macro.fetchRows(fmp, S.eod ? eodCall : null, { ...S.macroCtx, onStep: () => {} }, S.macroCat, plan).catch((e) => { if (FATAL.has(e?.code)) throw e; return null; });
+            const byKey = {}; for (const r of m?.rows || []) (byKey[r.key] ||= []).push(r);
+            S.macroBy[sl] = { ...om, rows: om.rows.map((r) => { const n = (byKey[r.key] || []).shift(); return n ? { ...r, ...n, id: r.id } : r; }), as_of: today() };
+          }
+          // What still holds (claims.js): the analysis's claims checked against today's numbers, and each call by
+          // today's numbers. The claims are pulled out once per analysis (one quick call); every check is code.
+          d.claims = old.claims || snap.industry?.claims || null;
+          try { await claimsStep(name, d, pack, claimsDay); } catch (e) { if (FATAL.has(e?.code)) throw e; claimsDay.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
+          // The sector overview's row (scores, calls, valuation, returns) from today's numbers.
+          try { (dr.rows ||= {})[name] = overviewFor(name); } catch {}
           for (const k of Object.keys(totals)) totals[k] += d.today.counts[k] || 0;
           if (d.today.signals.length) signalled.push(name);
           await doFlush(name); dr.done.push(name);
@@ -19044,6 +19312,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
           dr.failed.push(`${name} (${String(e?.message || e?.code || e).slice(0, 120)})`);
         } finally { dr.working.delete(name); dropFromMemory(name); }
       });
+      { const r0 = await secGet(sector); if (r0 && dr.rows) await idbPut(secKey(sector), jsonSafe({ ...r0, rows: { ...(r0.rows || {}), ...dr.rows }, fetched_at: new Date().toISOString() })); }
+      dr.claims = claimsDay; console.log(`[claims] ${sector}: claims pulled out for ${claimsDay.made}, checked ${claimsDay.checked}; ${claimsDay.broken} broken, ${claimsDay.moved} calls moved by today's numbers${claimsDay.stopped ? "; the spending stop held the rest for tomorrow" : ""}${claimsDay.failed.length ? `; failed: ${claimsDay.failed.join("; ")}` : ""}`);
       S.notices = [{ kind: dr.failed.length ? "warn" : "info", text: `Daily fetch of ${sector}: ${dr.done.length} of ${have.length} industries, ${totals.companies} companies; ${totals.news} new headlines, ${totals.filings} 8-K filings, ${totals.earnings} earnings reports, ${totals.ratings} rating changes. Signals since the last analysis in ${signalled.length}${signalled.length ? ` (${signalled.join(", ")})` : ""}.${dr.failed.length ? ` Failed: ${dr.failed.join("; ")}.` : ""}` }];
     } catch (e) {
       S.notices = [{ kind: "err", text: `The daily fetch of ${sector} stopped: ${errText(e)}` }];
@@ -20465,13 +20735,13 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     const open = S.pickerOpen || (!S.selected && !S.sectorView);
     if (!open && !S.selected) {
       el.innerHTML = `<div class="picker-head"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="eyebrow">Sector</span><b style="font-size:16px">${esc(S.sectorView)}</b><span class="small muted">every industry</span></div>
-        <div class="actions"><button id="open-picker">Change sector or industry</button></div></div>`;
+        <div class="actions">${dailyBtn()}<button id="open-picker">Change sector or industry</button></div></div>`;
       $("open-picker")?.addEventListener("click", () => { S.pickerOpen = true; if (!S.sector) S.sector = S.sectorView; renderPicker(); $("pick-filter")?.focus(); });
       return;
     }
     if (!open) {
       el.innerHTML = `<div class="picker-head"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="eyebrow">Industry</span><b style="font-size:16px">${esc(S.selected)}</b></div>
-        <div class="actions"><button id="open-picker" ${busy() ? 'disabled title="Wait for the current analysis to finish, or stop it"' : ""}>Change industry</button></div></div>`;
+        <div class="actions">${dailyBtn()}<button id="open-picker" ${busy() ? 'disabled title="Wait for the current analysis to finish, or stop it"' : ""}>Change industry</button></div></div>`;
       $("open-picker")?.addEventListener("click", () => { S.pickerOpen = true; renderPicker(); $("pick-filter")?.focus(); });
       return;
     }
@@ -20507,7 +20777,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     } else if (sectors.length) body += full("Choose a sector to see its industries, or search for an industry.");
     el.innerHTML = `<div class="picker-head"><div style="display:grid;gap:2px"><h2>${S.selected ? "Choose another industry" : "Pick a sector, then an industry"}</h2>
         <span class="small muted">Opening a sector pulls all its actively traded US-listed companies live from FMP and groups them into industries. Clicking an industry analyzes only that one, from scratch: its ${CFG.topN} largest companies, scores for four investor types, and the analyst team's research. It takes several minutes. Each run is saved in this browser as it goes, so leaving the page doesn't lose it.</span></div>
-        <div class="actions">${S.selected || S.sectorView ? `<button id="close-picker">Cancel</button>` : ""}</div></div>
+        <div class="actions">${dailyBtn()}${S.selected || S.sectorView ? `<button id="close-picker">Cancel</button>` : ""}</div></div>
+      ${dailyNote()}
       ${chips}
       <input type="search" id="pick-filter" placeholder="${sec ? `Search ${esc(sec)} industries` : "Search industries, or type a sector or ETF (Financials, XLK)"}" aria-label="Search industries" value="${esc(S.filter)}" autocomplete="off">
       <div class="picker-list">${body}</div>
@@ -20847,6 +21118,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       <div class="shell">${sideNav(industryGroups(d))}<div class="stream">
       ${analysisPanel(d, ag, pack)}
       ${todaySection(d)}
+      ${holdsSection(d, ag)}
       ${planSection(d, ag)}
       <section class="panel" id="scores"><div class="panel-head"><h2>Scores</h2><span class="small muted">0–100 for each investor type${best ? `. Best fit: <b style="color:var(--ink)">${Score.PROFILES[best].label}</b>` : ""}</span></div>
         <div class="prof-cards">${cards}</div>
@@ -20881,6 +21153,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
       ${newsSection(d, pack)}
       </div></div>`;
     wireCharts(el); wireSpy(el);
+    try { liveFigures(el, d); } catch (e) { console.warn("live figures", e); }
     wireReportButtons();
     $("agent-run")?.addEventListener("click", () => rerunAgents(d.name, null));
     $("track-check")?.addEventListener("click", () => refreshTrack(d.name));
@@ -21092,7 +21365,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
    * scale) and as a ranked list of what decided it (each step's share of all the movement). Code's steps come from the
    * starting point's parts (for a fund, each industry's share too); Claude's are its "moves", which code checked add up.
    */
-  function whyCallBlock(l, { who = "it", start = "the starting point" } = {}) {
+  function whyCallBlock(l, { who = "it", start = "the starting point", now = null } = {}) {
     const HZs = Outlook.HZ.filter((h) => l.calls?.[h]); if (!HZs.length) return "";
     // Saved calls from before the moves keep code's starting point as "prior": show that much.
     const stOf = (h) => (isNum(l.start?.[h]) ? l.start[h] : isNum(l.prior?.[h]?.score) ? l.prior[h].score : null), partsOf = (h) => l.start_parts?.[h] || l.prior?.[h]?.parts || [];
@@ -21120,8 +21393,12 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
         ${x.items?.length ? `<div class="small" style="margin-top:4px">${x.items.slice(0, 8).map((y) => `<span class="${y.adj > 0 ? "pos-t" : "neg-t"}">${esc(y.industry)} ${esc(String(y.weight))}% · ${esc(y.call)} (${f1(y.adj)})</span>`).join(" · ")}${x.items.length > 8 ? ` · and ${x.items.length - 8} more` : ""}</div>` : ""}</div></div>`;
       const note = !moves.length && isNum(st) && Outlook.landed(st, []).call !== c.call ? `<div class="small muted">These calls were made before the analyst listed its moves: the call differs from ${esc(start)} for the reasons in its "why". Updating the calls shows each move.</div>` : "";
       const off = endS && isNum(st) && moves.length && Outlook.landed(st, moves).call !== c.call ? `<div class="small muted">The moves land on ${esc(Outlook.landed(st, moves).call || "no call")}; the call is ${esc(c.call)}.</div>` : "";
+      // By today's numbers: today's starting point (code, from today's data) with the analyst's same moves.
+      const sNow = num(now?.[h]?.score), live = isNum(sNow) && isNum(st) && moves.length ? Outlook.landed(sNow, moves) : null;
+      const today_ = live?.call ? `<div class="why-now small"><b>By today's numbers:</b> <span class="${Outlook.cls(live.call)}-t"><b>${esc(Outlook.label(live.call))}</b></span>${live.call !== c.call ? ` <span class="pill warn">moved from ${esc(Outlook.label(c.call))}</span>` : " (unchanged)"}
+        <span class="muted">· code's starting point is ${f1(sNow)} today (${f1(st)} when the call was made), with the analyst's same moves.</span></div>` : "";
       return `<div class="why-pane" data-why-pane="${h}" ${i === HZs.length - 1 ? "" : "hidden"}>
-        <div class="wf">${axis}${rows}${total}</div>${note}${off}
+        <div class="wf">${axis}${rows}${total}</div>${note}${off}${today_}
         <div class="why-list">${base ? item(base, true) : ""}${ranked.map((x) => item(x)).join("")}</div></div>`;
     };
     return `<div class="why-call"><div class="why-tabs"><span class="eyebrow">Why this call</span>${HZs.map((h, i) => `<button type="button" data-why-h="${h}" aria-pressed="${i === HZs.length - 1}">${esc(h)}</button>`).join("")}</div>
@@ -21162,7 +21439,9 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
         <div><span class="muted">Last ${esc(h)}:</span> <b class="${f.trailing > 0 ? "pos-t" : f.trailing < 0 ? "neg-t" : ""}">${sgP(f.trailing)}</b> · a normal ${esc(h)} move is ±${f.sigma ?? "—"}%</div>
         ${f.like ? `<div><span class="muted">Past setups like today:</span> higher ${f.like.pos}% of the time ${esc(h)} later (n=${f.like.n})</div>` : ""}
         ${isNum(num(f.anchor?.abs?.prob_up)) ? `<div title="Momentum, the trend and valuation; tested out of sample it was barely better than the average alone"><span class="muted">Stats model:</span> ${f.anchor.abs.prob_up}% chance higher</div>` : ""}
-        ${ev.length ? `<div><span class="muted">In this window:</span> ${ev.map((e) => `${esc(fmtDate(e.date))} ${esc(showC(String(e.title).split(/ — |: /)[0], 60))}`).join(" · ")}</div>` : ""}</div>`; };
+        ${ev.length ? `<div><span class="muted">In this window:</span> ${ev.map((e) => `${esc(fmtDate(e.date))} ${esc(showC(String(e.title).split(/ — |: /)[0], 60))}`).join(" · ")}</div>` : ""}
+        ${(() => { const cl = d?.claims, x = cl?.status?.calls?.[h]; if (!x || (cl.base?.call_date || null) !== (l.date || null)) return "";
+          return `<div><span class="muted">By today's numbers:</span> <b class="${Outlook.cls(x.now)}-t">${esc(Outlook.label(x.now))}</b>${x.changed ? ` <span class="pill warn">moved</span>` : ""} <a href="#holds" class="small">why</a></div>`; })()}</div>`; };
     return callsCard(l, { head, status, nums, since, history: indOutlookHist(name, r), verdict: "the lead's opportunity verdict", verdictCall: r.opportunity?.verdict });
   }
 
@@ -21198,7 +21477,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (l.mark?.px > 0 && ser?.closes?.length && ser.dates[ser.dates.length - 1] > (l.mark.date || "")) { const ri = Math.round((ser.closes[ser.closes.length - 1] / l.mark.px - 1) * 1000) / 10; since = `<div class="small">Since these calls (${esc(fmtDate(l.date))}): ${esc(co.sym)} is <b class="${ri >= 0 ? "pos-t" : "neg-t"}">${sgP(ri)}</b></div>`; }
     const st = coStale(co);
     const outOfStep = st.calls.length && !working ? `<div class="notice warn small stale-note"><span><b>Out of step with the industry:</b> since these calls, ${esc(st.calls.join("; "))}.</span><button class="sm primary" data-co-lean="1" ${can ? "" : "disabled"}>Update the calls (one call)</button></div>` : "";
-    return sec("co-lean", `Where ${co.sym} is going, and why`, "", callsCard(l, { head, status: outOfStep + status + indLine, nums, since, history: (so?.history?.length || 0) > (rec?.outlook_history?.length || 0) ? so.history : rec?.outlook_history, verdict: "the write-up's verdict", verdictCall: rec?.thesis?.verdict?.call , why: { who: co.sym, start: `the industry's call, adjusted by code for ${co.sym}` } }));
+    return sec("co-lean", `Where ${co.sym} is going, and why`, "", callsCard(l, { head, status: outOfStep + status + indLine, nums, since, history: (so?.history?.length || 0) > (rec?.outlook_history?.length || 0) ? so.history : rec?.outlook_history, verdict: "the write-up's verdict", verdictCall: rec?.thesis?.verdict?.call , why: { who: co.sym, now: (() => { try { return coPrior(co); } catch { return null; } })(), start: `the industry's call, adjusted by code for ${co.sym}` } }));
   }
 
 
@@ -22084,6 +22363,54 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
    * day's movers, earnings, rating changes, 8-K filings and every new headline with its link, and what has changed since
    * the analysis was last updated (the signals the gatekeeper reads). Nothing here is written by Claude.
    */
+  /**
+   * What still holds (claims.js): the analysis isn't rewritten; code checks its claims against today's numbers every
+   * day and moves each call by today's numbers. Broken and weakening claims first, then the calls, then the rest.
+   */
+  function holdsSection(d, ag) {
+    const cl = d.claims, st = cl?.status; if (!st?.rows) return "";
+    const any = cl.claims?.length > 0;
+    const age = Math.round((Date.parse(today()) - Date.parse(st.date)) / 864e5), c = st.counts || {};
+    const SEC = { calls: "The calls", verdict: "The verdict", drivers: "Drivers", scenarios: "Scenarios", debates: "Debates", macro: "Macro", world: "World events", trade: "Trade", regulation: "Regulation", cycle: "The cycle", valuation: "Valuation", estimates: "Estimates", positioning: "Positioning", risks: "Risks" };
+    const v = (x, unit) => (!isNum(num(x)) ? "n/a" : `${unit === "$" ? "$" : ""}${Number(x).toLocaleString(undefined, { maximumFractionDigits: Math.abs(x) >= 100 ? 0 : 2 })}${unit === "%" ? "%" : unit === "x" ? "x" : unit && unit !== "$" ? ` ${unit}` : ""}`);
+    const tag = (x) => `<span class="pill neu">${esc(SEC[x.section] || x.section)}${x.window ? ` · ${esc(x.window)}` : ""}</span> <span class="pill ${x.side === "bull" ? "pos" : "neg"}">${x.side === "bull" ? "bullish" : "bearish"} claim</span>`;
+    const line = (x, r) => (x.test ? `${esc(x.test.label)} is <b class="mono">${v(r?.now, x.test.unit)}</b>; it breaks ${x.test.op} <b class="mono">${v(x.test.value, x.test.unit)}</b> (was ${v(x.test.then, x.test.unit)} when checked first)` : "");
+    const card = (x, kind) => { const r = st.rows[x.id] || {};
+      return `<li class="hold-item ${kind}"><div class="hold-tags">${tag(x)}${r.since && kind !== "untested" ? ` <span class="small muted">${kind === "broken" ? "broke" : kind === "weakening" ? "weakening since" : "holding since"} ${esc(fmtShort(r.since))}</span>` : ""}</div>
+        <div>${rich(x.claim)}</div>${x.test ? `<div class="small">${line(x, r)}</div>` : ""}${x.breaks_text ? `<div class="small muted"><b>Would break if:</b> ${rich(x.breaks_text)}</div>` : ""}${x.dated ? `<div class="small muted">Hinges on ${esc(fmtDate(x.dated))}</div>` : ""}</li>`; };
+    const by = (k) => cl.claims.filter((x) => st.rows[x.id]?.status === k);
+    const broken = by("broken"), weak = by("weakening"), hold = by("holding"), untested = by("untested");
+    const callsOk = Object.keys(st.calls || {}).length && (cl.base?.call_date || null) === (indOutlook(d.name, ag?.result)?.date || null);
+    const calls = callsOk ? `<h3>The calls by today's numbers</h3><div class="hold-calls">${Outlook.HZ.filter((h) => st.calls[h]).map((h) => { const x = st.calls[h], cn = Outlook.cls(x.now);
+      const why = [x.code ? `code's starting point ${x.code > 0 ? "+" : ""}${x.code.toFixed(1)} since ${esc(fmtShort(cl.base.date))}` : "", x.claim ? `${x.broken.length} ${x.claim < 0 ? "bullish" : "bearish"} claim${x.broken.length === 1 ? "" : "s"} for ${esc(h)} broke (${x.claim > 0 ? "+" : ""}${x.claim})` : ""].filter(Boolean);
+      return `<div class="hold-call ${cn}${x.changed ? " moved" : ""}"><span class="eyebrow">${esc(Outlook.HZ_LABEL[h])}</span><div class="lean-lvl ${cn}">${Outlook.SIGN[x.now] > 0 ? "▲" : "▼"} ${esc(Outlook.label(x.now))}</div>
+        <div class="small muted">${x.changed ? `was ${esc(Outlook.label(x.then))}` : "unchanged"}${why.length ? `: ${why.join("; ")}` : ""}</div></div>`; }).join("")}</div>
+      <div class="small muted">The call is the analyst's, moved by how far code's starting point (the tested statistical model, past setups like today and the base rate) has moved since the claims were first checked, and by the claims behind that window that broke. Nothing is rewritten.</div>` : "";
+    const figs = (st.figures || []).filter((f) => f.moved);
+    const figBlock = figs.length ? `<h3>Numbers the report quotes, now</h3><ul class="hold-figs">${figs.map((f) => `<li><span class="q">“${esc(f.quote)}”</span> <span class="mono">→ now ${v(f.now, f.unit)}</span></li>`).join("")}</ul>` : "";
+    const list = (xs, kind) => (xs.length ? `<ul class="hold-list">${xs.map((x) => card(x, kind)).join("")}</ul>` : "");
+    if (!any) return calls ? `<section class="panel" id="holds"><div class="panel-head"><h2>What still holds</h2></div><div class="small muted">${age <= 0 ? "Numbers checked today" : `Numbers checked ${age === 1 ? "yesterday" : `${age} days ago`}`}: every figure on this page is from the last daily check.</div>${calls}</section>` : "";
+    const head = `<div class="small muted">${age <= 0 ? "Checked today" : `Checked ${age === 1 ? "yesterday" : `${age} days ago`}`} · ${cl.claims.length} claims pulled out of the analysis on ${esc(fmtShort(cl.made_on))}</div>
+      <div class="today-chips">${[[c.broken, "broken", "neg"], [c.weakening, "weakening", "warn"], [c.holding, "holding", "pos"], [c.untested, "not testable by numbers", "neu"]].map(([n, l, k]) => `<span class="pill ${k}"><b>${n || 0}</b> ${l}</span>`).join("")}</div>`;
+    const trail = (st.trail || []).length > 1 ? `<div class="small muted">Broken over the last ${st.trail.length} checks: ${st.trail.map((t) => t.broken).join(" → ")}</div>` : "";
+    return `<section class="panel" id="holds"><div class="panel-head"><h2>What still holds</h2></div>${head}
+      ${broken.length ? `<h3>Broken</h3>${list(broken, "broken")}` : `<div class="small">No claim has broken.</div>`}
+      ${weak.length ? `<h3>Weakening</h3>${list(weak, "weakening")}` : ""}
+      ${calls}${figBlock}
+      ${hold.length ? `<details class="inner"><summary class="small"><b>Still holding (${hold.length})</b></summary>${list(hold, "holding")}</details>` : ""}
+      ${untested.length ? `<details class="inner"><summary class="small"><b>Not testable by numbers (${untested.length})</b>: events, rulings and guidance</summary>${list(untested, "untested")}</details>` : ""}
+      ${trail}<div class="small muted">The analysis isn't rewritten each day: code checks every claim against the latest data, and the numbers it quotes show today's value next to them.</div></section>`;
+  }
+  /** The figures the report quotes that have moved: today's value next to the first place each appears in the text. */
+  function liveFigures(root, d) {
+    const st = d?.claims?.status; const figs = (st?.figures || []).filter((f) => f.moved && isNum(num(f.now))); if (!figs.length) return;
+    const v = (x, unit) => `${unit === "$" ? "$" : ""}${Number(x).toLocaleString(undefined, { maximumFractionDigits: Math.abs(x) >= 100 ? 0 : 2 })}${unit === "%" ? "%" : unit === "x" ? "x" : unit && unit !== "$" ? ` ${unit}` : ""}`;
+    const left = new Map(figs.map((f) => [f.quote, f]));
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (!n.parentElement || n.parentElement.closest("#holds, script, style, button, input, textarea, select, .live-fig") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+    const hits = [];
+    while (left.size && walker.nextNode()) { const n = walker.currentNode, t = n.nodeValue; for (const [q, f] of left) { const i = t.indexOf(q); if (i >= 0) { hits.push([n, i + q.length, f]); left.delete(q); break; } } }
+    for (const [n, at, f] of hits) { const rest = n.splitText(at), chip = document.createElement("span"); chip.className = "live-fig"; chip.title = `${f.quote} when written; ${v(f.now, f.unit)} at the last daily check`; chip.textContent = `now ${v(f.now, f.unit)}`; n.parentNode.insertBefore(chip, rest); }
+  }
   function todaySection(d) {
     const t = d.today; if (!t?.date) return "";
     const age = Math.round((Date.parse(today()) - Date.parse(t.date)) / 864e5);
@@ -22107,7 +22434,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
   function industryGroups(d) {
     const has = (id) => true;
     return [{ label: "Snapshot", items: [["overview", "Verdict & calls"]] },
-      ...(d.today?.date ? [{ label: "Today", items: [["today", "Today's moves & news"]] }] : []),
+      ...(d.today?.date || d.claims?.status ? [{ label: "Today", items: [...(d.today?.date ? [["today", "Today's moves & news"]] : []), ...(d.claims?.status ? [["holds", "What still holds"]] : [])] }] : []),
       { label: "Performance", items: [["performance", "Returns & times like this"]] },
       { label: "Plan & scores", items: [["plan", "Trade plan"], ["scores", "Scores"]] },
       { label: "Risk", items: [["risk", "Risk profile"]] },
@@ -23298,7 +23625,7 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     // The calls are made and redone by themselves (fundAutoRefresh): no button, no "redo" prompt.
     const leanHead = `<div class="callout-head"><span class="eyebrow">Where ${esc(fd.sym)} is going</span>${OL?.date && !OL.provisional ? `<span class="small muted">as of ${esc(fmtDate(OL.date))}</span>` : ""}</div>`;
     const leanStatus = fd.leanBusy ? leanSteps(fd.leanStage) : fd.leanErr ? `<div class="notice err small">${esc(fd.leanErr)}</div>` : "";
-    const leanSec = OL ? sec("fund-lean", `Where ${fd.sym} is going, and why`, "", callsCard(OL, { why: { who: fd.sym, start: "its industries' calls, weighted by the fund and adjusted by code" }, head: leanHead, status: leanStatus, nums: leanNums, since, history: fd.full?.outlook_history || [], verdict: "the fund write-up's verdict", verdictCall: core.verdict?.call || "" }))
+    const leanSec = OL ? sec("fund-lean", `Where ${fd.sym} is going, and why`, "", callsCard(OL, { why: { who: fd.sym, now: PRnow, start: "its industries' calls, weighted by the fund and adjusted by code" }, head: leanHead, status: leanStatus, nums: leanNums, since, history: fd.full?.outlook_history || [], verdict: "the fund write-up's verdict", verdictCall: core.verdict?.call || "" }))
       : sec("fund-lean", `Where ${fd.sym} is going, and why`, "", `<div class="callout lean-card">${leanHead}${leanStatus}<div class="small muted">${fd.writing ? "The calls are made right after the analysis." : "No calls yet: none of its industries has an outlook to start from."}</div></div>`);
     // ---- the analysis: thesis, calls, scenarios
     const hz = Portfolio.HZ.filter((h) => calls.horizons?.[h]).map((h) => { const x = calls.horizons[h], oc = OL?.calls?.[h]?.call, sp = (PR || PRnow)?.[h];
@@ -25481,6 +25808,62 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     return `<div class="sec-gh"><div class="actions">${upd}${pull}</div>${note}<div class="small muted">Opening ${esc(sec)} brings in what GitHub has for it (Claude copies GitHub's newest when the last copy is over 30 minutes old). Pull does that now. Update: every industry in ${esc(sec)} brought fully up to date on GitHub, about $${SEC_COST.toFixed(2)} an industry on your API key.</div></div>`;
   }
 
+  // ============================================================= The daily update: every industry, on GitHub
+  /**
+   * "Run daily update" writes pfjobs/dly-all and fires the same task as Update; the task starts daily-fetch.yml for
+   * every sector (it also runs by itself every day after the close). For every finished industry: today's data, news,
+   * filings, earnings and ratings (code), its macro indicators read again, and what still holds: its claims checked
+   * against today's numbers and each call by today's numbers (claims.js). The claims are pulled out once per analysis
+   * (one quick call); everything else is code, so nothing is rewritten. When the run is done the page brings the
+   * sectors in by itself.
+   */
+  const DLY_ID = "dly-all";
+  const dlyJob = () => { const x = S.ghJobs?.[DLY_ID], age = Date.now() - Date.parse(x?.started_at || x?.requested_at || 0);
+    return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 4 * 3600000)) ? x : null; };
+  async function dailyRun() {
+    if (dlyJob()) return;
+    S.dlyConfirm = false; // code only: it costs nothing, so one tap starts it
+    if (!(await ghCan())) { S.notices = [{ kind: "err", text: "Running the daily update needs this page open in Claude, with Claude Code Remote allowed for it." }]; renderAll(); return; }
+    const db = await outlookDb(), at = new Date().toISOString();
+    const req = { id: DLY_ID, kind: "daily", requested_at: at };
+    const doc = { state: "queued", kind: "daily", request: JSON.stringify(req), requested_at: at, started_at: null, done_at: null, result: null, path: null, run_url: null };
+    (S.ghJobs ||= {})[DLY_ID] = doc; renderPicker(); renderAdmin();
+    try { await db.doc("pfjobs/" + DLY_ID).set(doc); dailyWatch(); ghTimer();
+      await S.mcp.callTool(PF_SERVER, "fire_trigger", { trigger_id: PF_TRIGGER, text: "ANALYZE " + DLY_ID }, { cache: false }); }
+    catch (e) { const c = e?.code, why = c === "not_granted" || c === "declined" ? "this page isn't allowed to use Claude Code Remote: allow it when asked, then press it again" : e?.message || c || String(e);
+      S.ghJobs[DLY_ID] = { ...doc, state: "failed", result: `Couldn't start it on GitHub (${why}).`, done_at: new Date().toISOString() };
+      await db.doc("pfjobs/" + DLY_ID).set(S.ghJobs[DLY_ID]).catch(() => {}); }
+    renderPicker(); renderAdmin();
+  }
+  async function dailyWatch() {
+    const db = await outlookDb().catch(() => null); if (!db || JOB || (S.ghWatched ||= {})[DLY_ID]) return; S.ghWatched[DLY_ID] = true;
+    try { db.doc("pfjobs/" + DLY_ID).onSnapshot((snap) => { const x = snap.exists ? snap.data() : null; const was = S.ghJobs?.[DLY_ID]?.state; (S.ghJobs ||= {})[DLY_ID] = x;
+      if (x?.state === "running" || x?.state === "queued") ghTimer();
+      if (x?.state === "done" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) {
+        let pulled = null; try { pulled = localStorage.getItem(secPulledKey(DLY_ID)); } catch {}
+        if (pulled !== x.done_at) { try { localStorage.setItem(secPulledKey(DLY_ID), x.done_at); } catch {} secPullSoon(); }
+      }
+      if (x?.state !== was) { renderPicker(); renderAdmin(); } }, () => {}); } catch {}
+  }
+  /** The button: Run daily update, then (one tap more) the confirmation with what it costs, or how far the run is. */
+  function dailyBtn() {
+    if (JOB) return "";
+    dailyWatch();
+    const on = dlyJob(), can = !!PF_TRIGGER && !!S.mcp;
+    if (on) { const m = Math.max(0, Math.round((Date.now() - Date.parse(on.started_at || on.requested_at)) / 60000)); return `<button class="primary" disabled>${on.state === "queued" ? "Starting the daily update" : `Daily update running · ${m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`}`}</button>`; }
+    return `<button class="primary" data-daily-run="1" ${can ? "" : "disabled"} title="Every industry's numbers brought up to date (code only, no cost). Nothing is rewritten.">Run daily update</button>`;
+  }
+  /** What the daily update does, how it's going and how the last one went. */
+  function dailyNote() {
+    if (JOB) return "";
+    const x = S.ghJobs?.[DLY_ID], on = dlyJob(), run = x?.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>.` : "";
+    const what = `Every industry gets today's numbers: prices and returns for its top 50, valuation, estimates, positioning, its macro indicators, the scores, Times like this, news, filings, earnings and rating changes, and each call by today's numbers. Code only, so it costs nothing, and nothing is rewritten. It also runs by itself every day after the close.`;
+    if (on) return `<div class="notice info"><span><b>The daily update is running on GitHub</b> (usually about 1½ hours for every sector). Each sector comes in by itself when it's done, even if you leave this page.${run}</span></div>`;
+    if (x?.state === "failed" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) return `<div class="notice err"><span><b>The last daily update didn't finish:</b> ${esc(String(x.result || "no reason given").replace(/\.$/, ""))}.${run}</span></div>`;
+    if (x?.state === "done" && x.done_at) return `<div class="small muted">Last run by hand ${esc(ago(x.done_at))}.${run} ${what}</div>`;
+    return `<div class="small muted">${what}</div>`;
+  }
+
   // ============================================================= One company's or one fund's analysis, on GitHub
   /**
    * The Companies and Funds tabs write their analysis on GitHub when they can: the same request document (pfjobs/<id>,
@@ -27073,7 +27456,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (a.ready && !a.autoChecked && S.mcp) { a.autoChecked = true; if (!admPending() && (!a.loadedAt || Date.now() - Date.parse(a.loadedAt) > 60 * 60000)) setTimeout(() => admAct("REFRESH"), 0); }
     const acc = admRows("account")[0] || null, t = admRows("trial")[0] || null, w = admWindow(), g = admAgg(w);
     const head = `<section class="panel"><div class="adm-head"><div><h2>Admin</h2><div class="small muted">${acc ? `GitHub's status as of ${esc(admWhen(acc.updated_at))} (${esc(admAgo(acc.updated_at))}). It updates every hour and whenever a run ends.` : a.noDb ? "Open this page in Claude to see the admin data." : a.err ? esc(a.err) : a.ready ? "No admin data yet: press Get the latest." : "Loading…"}${a.loadedAt ? ` Brought in ${esc(admWhen(a.loadedAt))}.` : ""}</div></div>
-      <div class="adm-acts"><button type="button" class="primary" data-adm="act" data-k="REFRESH" ${!S.mcp || a.busy || admPending() ? "disabled" : ""}>Get the latest</button></div></div>
+      <div class="adm-acts"><button type="button" class="primary" data-adm="act" data-k="REFRESH" ${!S.mcp || a.busy || admPending() ? "disabled" : ""}>Get the latest</button>${dailyBtn()}</div></div>
+      ${dailyNote()}
       <p class="adm-msg" role="status" aria-live="polite">${esc(admPending() ? `${ADM_PEND[a.control.pending] || "Working"}… (asked ${admWhen(a.control.requested_at)}; 2–5 minutes, then this tab updates by itself)` : a.msg || (a.control?.done_at ? `Last: ${String(a.control.last_action || "refresh").toLowerCase().replace(/_/g, " ")} done ${admWhen(a.control.done_at)}. ${a.control.result || ""}` : ""))}</p>
       ${a.confirm ? admConfirm(a.confirm) : ""}</section>`;
     if (!Object.keys(a.t).length) { // nothing brought in yet: say what's happening instead of showing empty sections
@@ -29157,6 +29541,8 @@ Reply with ONLY JSON: {"replacements": [{"id": "U1", "text": "..."}], "additions
     if (t.dataset.indUpdate) { indUpdate(t.dataset.indUpdate); return; }
     if (t.dataset.secUpdate) { secUpdate(t.dataset.secUpdate); return; }
     if (t.dataset.secCancel) { S.secConfirm = null; renderPicker(); return; }
+    if (t.dataset.dailyRun) { dailyRun(); return; }
+    if (t.dataset.dailyCancel) { S.dlyConfirm = false; renderPicker(); renderAdmin(); return; }
     if (t.dataset.secPull) { updateFromGithub(); return; }
     if (t.dataset.sectorAdd) { runSector(t.dataset.sectorAdd, { addNew: true }); return; }
     if (t.dataset.sectorFresh) { if (!confirm(`Start the ${t.dataset.sectorFresh} run over from scratch? Saved progress for this sector run is discarded (finished industries stay saved until they're redone).`)) return; runSector(t.dataset.sectorFresh, { fresh: true }); return; }

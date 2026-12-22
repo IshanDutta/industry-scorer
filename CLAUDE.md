@@ -104,7 +104,7 @@ request done when the run succeeded, and the page (`secWatch`) then runs Update 
 ## The daily fetch and "Today"
 
 `daily-fetch.yml` runs every day after the close (and by hand): for each sector, `run.mjs` with `JOB_FETCH=1` calls the
-page's `runFetch`, code only (spending stop $0.50). For every finished industry it rebuilds the top 50 (`refreshIndustry`),
+page's `runFetch`, code only (spending stop $0.50; no Claude call is made). For every finished industry it rebuilds the top 50 (`refreshIndustry`),
 gathers the news with `Research.gather` (kept in the digest, not in the run's research pack, so the analysis's citations
 don't change), and adds 8-K filings, FMP's earnings calendar and rating changes for the 20 largest (`analyst`/`grades`).
 `Daily.todayDigest` makes the day's digest (`d.today`: moves of every company, new headlines deduplicated, filings,
@@ -112,6 +112,28 @@ earnings, ratings, and `signals` = `Daily.deltas` triggers since the analysis). 
 prices, and `Daily.prevState` uses it, so the next analysis update still compares with what the analysis last saw (an
 analysis update's refresh drops `base` and keeps `today`). The industry page shows it in the **Today** section
 (`todaySection`, after the snapshot). Next: a gatekeeper reads `today.signals` and rewrites only what's worth it.
+
+## What still holds: the free daily check
+
+The daily fetch (`runFetch`, code only, every day for every finished industry) brings every number up to date and
+keeps the calls honest without rewriting anything (`web/claims.js`, `claimsStep`):
+- **Numbers:** the top 50 and every metric (`refreshIndustry`: returns, valuation, estimates, positioning, scores,
+  history, Times like this, the anchor, credit, ranking), the industry's own macro indicators read again under the same
+  IDs (the analysis's readings stay in `d.base.macro`), the news, filings, earnings and ratings (Today), and the sector
+  overview's row (`overviewFor`, saved into the sector record).
+- **Each call by today's numbers** (`Claims.check` → `liveCalls`, saved as `d.claims.status.calls`): the analyst's call
+  moved by how far code's starting point (`Claims.indStart`: the statistical model, past setups like today, the base
+  rate) has moved since the first check (at most one notch). Shown in the industry's **What still holds** section and
+  as a "By today's numbers" line under each call. Companies and funds show the same line in Why this call (today's
+  `coPrior` / `FundAn.prior` with the analyst's saved moves).
+- **Claims (optional, costs one quick call per analysis):** with `JOB_CLAIMS=1` the fetch also pulls the 12-30 claims
+  an analysis rests on out of it (`Claims.extractPrompt`), each with a test on a refreshed number, plus the figures its
+  text quotes; every later day checks them by code (holding / weakening / broken, half a notch per broken claim on that
+  window's call, at most one more) and the page puts a "now …" chip after each quoted figure that moved
+  (`liveFigures`). Claims from an older analysis aren't checked. Basic Materials has them (a test run on Dec 21).
+- **Run daily update** (Industries tab and Admin; `dailyRun`, one tap, free) writes `pfjobs/dly-all` and fires
+  `PF_TRIGGER`, which starts `daily-fetch.yml` for every sector; the page pulls the sectors in when it's done
+  (`dailyWatch`). The fetch also runs on its schedule every day.
 
 ## The Admin tab and the daily-check trial
 
