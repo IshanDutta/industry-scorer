@@ -148,7 +148,7 @@ Return JSON only:
  "entry": "1-2 sentences: buy all at once or in stages, given where it sits against its high and its volatility",
  "sell_if": ["2-3 specific, checkable triggers"],
  "alternatives": "1-2 sentences: why this fund over the near-identical ones and other ways to own the same thing named in the facts (or say none were close)"${improving ? `,
- "vs_current": "2 sentences with numbers: why owning this beats what the client holds today for the same job (name the current holding, H#, it replaces or tops up, and compare record, risk, cost, yield and outlook), or what it adds that today's portfolio lacks"` : ""}}
+ "vs_current": "2 sentences with numbers: why owning this beats what the client holds today for the same job (name the current holding, H#, it replaces or tops up, and compare at least three things other than past returns: what each really owns, the industries' outlook and why, valuation, quality, concentration, risk inside the portfolio, income and cost), or what it adds that today's portfolio lacks"` : ""}}
 2-4 risks.`;
   }
   function clean(x, ids) {

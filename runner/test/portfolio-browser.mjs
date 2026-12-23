@@ -54,7 +54,10 @@ const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"} ${m}`); if (!c) proce
     ok((await pg.$$("#pf-why .why-row")).length >= 6, "a card for every grade (" + (await pg.$$("#pf-why .why-row")).length + ")");
     ok(!!(await pg.$("#pf-analysis")), "the full analysis section is there (or says to analyze again)");
     const sw = await pg.$$eval("#pf-holds details.swap summary", (xs) => xs.map((x) => x.textContent.trim()));
-    ok(sw.length >= 1 && /Why [A-Z]+ is better than [A-Z]+/.test(sw[0]) && /better on/.test(sw[0]), "each replaced holding says why its replacement is better: " + (sw[0] || "").slice(0, 140));
+    ok(sw.length >= 1 && /Why [A-Z]+ instead of [A-Z]+/.test(sw[0]) && /wins \d+ of \d+|\w/.test(sw[0]), "each replaced holding says why its replacement is better: " + (sw[0] || "").slice(0, 140));
+    const cnt = await pg.$$eval("#pf-holds details.swap .sw-count", (n) => n.map((x) => x.querySelector("b")?.textContent));
+    ok(["What it really owns", "Valuation", "Risk inside the portfolio", "Income and cost"].every((k) => cnt.some((c) => (c || "").startsWith(k))), "the case is counted on more than returns: " + [...new Set(cnt)].join(" | "));
+    ok(/What you give up/.test((await pg.$$eval("#pf-holds details.swap", (xs) => xs.map((x) => x.textContent).join(" "))) || ""), "each switch says what you give up");
     ok(!!(await pg.$("#pf-card")), "the report card is in it, first");
     const order = await pg.$$eval(".stream > section[id]", (xs) => xs.map((x) => x.id));
     ok(order[0] === "pf-card" && order[1] === "pf-why" && order[2] === "pf-analysis" && order[3] === "pfx-glance", "the report card, why it scores what it does, the full analysis, then At a glance: " + order.slice(0, 4).join(", "));
@@ -66,7 +69,8 @@ const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"} ${m}`); if (!c) proce
     ok(!(await pg.$("#pfx-glance")), "Overview is still its own sub-tab (without the numbers)");
     // Overview: what happens to each holding, and why.
     const ovh = await pg.$$(".ov-hold"); ok(ovh.length >= 3, `Overview lists what happens to each holding (${ovh.length})`);
-    ok(/is better on/.test((await pg.textContent(".ov-grid").catch(() => "")) || ""), "Overview's new ETFs say what they replace and why they're better");
+    ok(/Takes money from [A-Z]+.*wins \d+ of \d+/.test((await pg.textContent(".ov-grid").catch(() => "")) || ""), "Overview's new ETFs say what they replace and why they're better");
+    ok(/What the change does to your whole portfolio/.test((await pg.textContent("#ov-impact").catch(() => "")) || ""), "Overview starts with what the change does to the whole portfolio");
     ok(/How each ETF was chosen/.test((await pg.textContent(".pf-body")) || ""), "Overview has how it was built (from the old Deep dive)");
     // New portfolio: the same dashboard on the recommended mix, with the analysis in it.
     await pg.evaluate(() => document.querySelector('.ana-nav [data-pf="ana-sub-new"]')?.click());
@@ -77,7 +81,7 @@ const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"} ${m}`); if (!c) proce
     ok(nOrder[0] === "rec-sum" && nOrder.includes("rec-why") && nOrder.includes("pf-holds"), "it leads with the mix and why it scores what it does: " + nOrder.slice(0, 5).join(", "));
     const nt = (await pg.textContent(".stream")) || "";
     ok(/today [A-F][+-]? →/.test(nt), "each grade shows today's letter beside the new one");
-    ok(/Replaces:/.test(nt) && /Why [A-Z]+ is better than [A-Z]+/.test(nt), "each ETF says what it replaces and why it's better");
+    ok(/Takes money from:/.test(nt) && /Why [A-Z]+ instead of [A-Z]+/.test(nt), "each ETF says what it replaces and why it's better");
     ok(/QQQ|SPY/.test(await pg.evaluate(() => document.querySelector("#pfx-glance")?.textContent || "")) === false, "the dashboard is the new mix's, not today's holdings");
     const nside = ((await pg.textContent(".shell .sidenav")) || "").replace(/\s+/g, " ");
     ok(/The ETFs/.test(nside) && /The record/.test(nside), "the sidebar lists the mix's sections: " + nside.slice(0, 200));

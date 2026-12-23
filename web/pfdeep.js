@@ -244,6 +244,34 @@ ${sec("What it is exposed to: macro, world, trade and rules", "2-3 paragraphs th
 ${sec("What to expect if nothing changes", "2 paragraphs: the runs' 12-month expectations for its industries, the projection and its range")},
 ${sec("What would make it better, and why", "2-3 paragraphs: the changes in order of value, each saying what it fixes and why the replacement beats the holding it replaces")}]}`;
   }
+  /**
+   * One switch argued in full (Your portfolio, Overview, New portfolio): a current holding the analysis cuts, and the ETF
+   * that takes its place. Facts: the switch count by count (S#, PfWhy.swapFacts), the holding (H#) and the replacement
+   * (D#, EtfDeep.text). The case must rest on more than returns.
+   */
+  function swapPrompt(goal, facts, { a, b, act } = {}) {
+    return `You are the portfolio manager explaining one switch to a client with a ${goal.label.toLowerCase()} goal (horizon ${goal.horizonLabel || goal.horizon}): ${act} ${a}, and put the money in ${b}. Code measured both sides count by count (S#); the holding (H#) and the replacement (D#) follow. Explain it the way a sharp advisor would to a skeptical client: not "it returned more", but what each really owns, what the industry research expects and why, what it costs in valuation, quality, concentration and risk, how it behaves inside the whole portfolio, and what the client gives up. Be honest where ${a} is better, and say why the switch still makes sense, or say plainly if it is a close call.
+
+Every claim cites ids in brackets like [S3], [H1] or [D4]; use only ids below and never invent a number. Past returns don't guarantee future ones.
+
+Facts:
+${facts}
+
+Return JSON only:
+{"verdict": "one sentence: whether the switch is right for this goal and the single biggest reason (not past returns alone)",
+ "case": "3 short paragraphs separated by \\n: (1) what ${a} really is in this portfolio and why that is a problem for the goal; (2) what ${b} does instead and why it suits the goal and the runs' view: what it owns, the outlook and why, valuation, quality, concentration; (3) what the switch does to the whole portfolio: risk, diversification, income, the grade",
+ "counts": [{"name": "a count's name exactly as in S#", "why": "one sentence: what this count means for the client, with a number"}],
+ "give_up": "1-2 sentences: what the client honestly gives up by switching",
+ "wrong_if": ["2-3 specific, checkable things that would make keeping ${a} the better choice"],
+ "how": "one sentence: how to make the switch (at once or in stages, and why)"}
+One "counts" entry for each S# count that matters (at least 5).`;
+  }
+  function swapClean(x, ids) {
+    if (!x || typeof x !== "object") return null;
+    const ok = new Set(ids), fix = (s) => String(s || "").replace(/\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/g, (m, id) => (ok.has(id) ? m : "")).replace(/\s+([.,;])/g, "$1").trim(), arr = (a, k) => (Array.isArray(a) ? a.slice(0, k) : []);
+    return { verdict: fix(x.verdict), case: fix(x.case), counts: arr(x.counts, 12).map((c) => ({ name: String(c?.name || "").slice(0, 80), why: fix(c?.why) })).filter((c) => c.name && c.why),
+      give_up: fix(x.give_up), wrong_if: arr(x.wrong_if, 4).map(fix).filter(Boolean), how: fix(x.how) };
+  }
   function memoClean(x, ids) {
     if (!x || typeof x !== "object") return null;
     const ok = new Set(ids), fix = (s) => String(s || "").replace(/\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/g, (m, id) => (ok.has(id) ? m : "")).replace(/\s+([.,;])/g, "$1").trim();
@@ -367,7 +395,7 @@ Facts:
 ${facts}
 
 Return JSON only:
-{"holdings": [{"id": "H#", "action": "keep | add | trim | replace | sell", "headline": "one sentence", "why": "2-3 sentences with numbers: its record, its industries' outlook, its role, its risk", "instead": "for trim, replace or sell: what to buy with the money (ETFs from the facts), else ''", "better": "for trim, replace or sell: 2 sentences with numbers on why that is better than this holding (its record, risk, cost, yield and its industries' outlook side by side, and what it gives up), else ''"}]}`;
+{"holdings": [{"id": "H#", "action": "keep | add | trim | replace | sell", "headline": "one sentence", "why": "2-3 sentences with numbers: its record, its industries' outlook, its role, its risk", "instead": "for trim, replace or sell: what to buy with the money (ETFs from the facts), else ''", "better": "for trim, replace or sell: 2-3 sentences with numbers on why that is better for this goal than this holding, on at least three things other than past returns (what each really owns, its industries' outlook and why, valuation, quality, concentration and overlap, risk inside the portfolio, income and cost), and what it gives up, else ''"}]}`;
   }
   function holdClean(x, ids) {
     if (!x || typeof x !== "object") return null;
@@ -376,7 +404,7 @@ Return JSON only:
   }
   const idsOf = (t) => [...new Set([...String(t).matchAll(/^\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/gm)].map((m) => m[1]))];
 
-  const PfDeep = { classKey, holdings, gradeDetail, opportunities, oppText, oppPrompt, oppClean, holdText, holdPrompt, holdClean, idsOf, curMemoPrompt, RF, ERP, nav, riskSplit, project, monthlyPair, scenarios, fundamentals, companies, calendar, build, buildCurrent, text, memoPrompt, memoClean, METRICS };
+  const PfDeep = { classKey, holdings, gradeDetail, opportunities, oppText, oppPrompt, oppClean, holdText, holdPrompt, holdClean, idsOf, curMemoPrompt, swapPrompt, swapClean, RF, ERP, nav, riskSplit, project, monthlyPair, scenarios, fundamentals, companies, calendar, build, buildCurrent, text, memoPrompt, memoClean, METRICS };
   if (typeof module !== "undefined" && module.exports) module.exports = PfDeep;
   else root.PfDeep = PfDeep;
 })(typeof globalThis !== "undefined" ? globalThis : this);

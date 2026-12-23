@@ -370,6 +370,10 @@ a.cite { cursor: pointer; } a.cite:hover { text-decoration: underline; }
 .why-top { display: flex; gap: 8px; align-items: baseline; } .why-l { flex: 1; font-weight: 600; } .why-g { font-size: 18px; }
 .why-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--neg, #c75) 35%, transparent); overflow: hidden; } .why-bar i { display: block; height: 100%; background: var(--accent); }
 .why-row.gA .why-bar i { background: var(--gA); } .why-row.gB .why-bar i { background: var(--gB); } .why-row.gC .why-bar i { background: var(--gC); } .why-row.gD .why-bar i { background: var(--gD); } .why-row.gF .why-bar i { background: var(--gF, var(--gD)); }
+.sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 8px; margin: 8px 0; }
+.sw-count { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 3px; background: color-mix(in srgb, var(--sunk) 70%, transparent); }
+.sw-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; } .sw-why { border-top: 1px dashed var(--line); padding-top: 4px; margin-top: 2px; }
+.swap > summary { cursor: pointer; padding: 4px 0; } .swap[open] > summary { margin-bottom: 4px; } .im-table td.n b { color: var(--ink); }
 .swap { margin-top: 6px; border-top: 1px dashed var(--line); padding-top: 6px; } .swap summary { cursor: pointer; } .vsnow { margin-top: 6px; display: grid; gap: 4px; }
 .ov-holds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 10px; } .ov-hold { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; background: var(--sunk); } .ov-hold .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .ana-solo { margin-top: 16px; } .ana-solo-h { font-size: 20px; margin: 0 0 10px; }
@@ -14372,7 +14376,7 @@ Return JSON only:
  "entry": "1-2 sentences: buy all at once or in stages, given where it sits against its high and its volatility",
  "sell_if": ["2-3 specific, checkable triggers"],
  "alternatives": "1-2 sentences: why this fund over the near-identical ones and other ways to own the same thing named in the facts (or say none were close)"${improving ? `,
- "vs_current": "2 sentences with numbers: why owning this beats what the client holds today for the same job (name the current holding, H#, it replaces or tops up, and compare record, risk, cost, yield and outlook), or what it adds that today's portfolio lacks"` : ""}}
+ "vs_current": "2 sentences with numbers: why owning this beats what the client holds today for the same job (name the current holding, H#, it replaces or tops up, and compare at least three things other than past returns: what each really owns, the industries' outlook and why, valuation, quality, concentration, risk inside the portfolio, income and cost), or what it adds that today's portfolio lacks"` : ""}}
 2-4 risks.`;
   }
   function clean(x, ids) {
@@ -14637,6 +14641,34 @@ ${sec("What it is exposed to: macro, world, trade and rules", "2-3 paragraphs th
 ${sec("What to expect if nothing changes", "2 paragraphs: the runs' 12-month expectations for its industries, the projection and its range")},
 ${sec("What would make it better, and why", "2-3 paragraphs: the changes in order of value, each saying what it fixes and why the replacement beats the holding it replaces")}]}`;
   }
+  /**
+   * One switch argued in full (Your portfolio, Overview, New portfolio): a current holding the analysis cuts, and the ETF
+   * that takes its place. Facts: the switch count by count (S#, PfWhy.swapFacts), the holding (H#) and the replacement
+   * (D#, EtfDeep.text). The case must rest on more than returns.
+   */
+  function swapPrompt(goal, facts, { a, b, act } = {}) {
+    return `You are the portfolio manager explaining one switch to a client with a ${goal.label.toLowerCase()} goal (horizon ${goal.horizonLabel || goal.horizon}): ${act} ${a}, and put the money in ${b}. Code measured both sides count by count (S#); the holding (H#) and the replacement (D#) follow. Explain it the way a sharp advisor would to a skeptical client: not "it returned more", but what each really owns, what the industry research expects and why, what it costs in valuation, quality, concentration and risk, how it behaves inside the whole portfolio, and what the client gives up. Be honest where ${a} is better, and say why the switch still makes sense, or say plainly if it is a close call.
+
+Every claim cites ids in brackets like [S3], [H1] or [D4]; use only ids below and never invent a number. Past returns don't guarantee future ones.
+
+Facts:
+${facts}
+
+Return JSON only:
+{"verdict": "one sentence: whether the switch is right for this goal and the single biggest reason (not past returns alone)",
+ "case": "3 short paragraphs separated by \\n: (1) what ${a} really is in this portfolio and why that is a problem for the goal; (2) what ${b} does instead and why it suits the goal and the runs' view: what it owns, the outlook and why, valuation, quality, concentration; (3) what the switch does to the whole portfolio: risk, diversification, income, the grade",
+ "counts": [{"name": "a count's name exactly as in S#", "why": "one sentence: what this count means for the client, with a number"}],
+ "give_up": "1-2 sentences: what the client honestly gives up by switching",
+ "wrong_if": ["2-3 specific, checkable things that would make keeping ${a} the better choice"],
+ "how": "one sentence: how to make the switch (at once or in stages, and why)"}
+One "counts" entry for each S# count that matters (at least 5).`;
+  }
+  function swapClean(x, ids) {
+    if (!x || typeof x !== "object") return null;
+    const ok = new Set(ids), fix = (s) => String(s || "").replace(/\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/g, (m, id) => (ok.has(id) ? m : "")).replace(/\s+([.,;])/g, "$1").trim(), arr = (a, k) => (Array.isArray(a) ? a.slice(0, k) : []);
+    return { verdict: fix(x.verdict), case: fix(x.case), counts: arr(x.counts, 12).map((c) => ({ name: String(c?.name || "").slice(0, 80), why: fix(c?.why) })).filter((c) => c.name && c.why),
+      give_up: fix(x.give_up), wrong_if: arr(x.wrong_if, 4).map(fix).filter(Boolean), how: fix(x.how) };
+  }
   function memoClean(x, ids) {
     if (!x || typeof x !== "object") return null;
     const ok = new Set(ids), fix = (s) => String(s || "").replace(/\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/g, (m, id) => (ok.has(id) ? m : "")).replace(/\s+([.,;])/g, "$1").trim();
@@ -14760,7 +14792,7 @@ Facts:
 ${facts}
 
 Return JSON only:
-{"holdings": [{"id": "H#", "action": "keep | add | trim | replace | sell", "headline": "one sentence", "why": "2-3 sentences with numbers: its record, its industries' outlook, its role, its risk", "instead": "for trim, replace or sell: what to buy with the money (ETFs from the facts), else ''", "better": "for trim, replace or sell: 2 sentences with numbers on why that is better than this holding (its record, risk, cost, yield and its industries' outlook side by side, and what it gives up), else ''"}]}`;
+{"holdings": [{"id": "H#", "action": "keep | add | trim | replace | sell", "headline": "one sentence", "why": "2-3 sentences with numbers: its record, its industries' outlook, its role, its risk", "instead": "for trim, replace or sell: what to buy with the money (ETFs from the facts), else ''", "better": "for trim, replace or sell: 2-3 sentences with numbers on why that is better for this goal than this holding, on at least three things other than past returns (what each really owns, its industries' outlook and why, valuation, quality, concentration and overlap, risk inside the portfolio, income and cost), and what it gives up, else ''"}]}`;
   }
   function holdClean(x, ids) {
     if (!x || typeof x !== "object") return null;
@@ -14769,7 +14801,7 @@ Return JSON only:
   }
   const idsOf = (t) => [...new Set([...String(t).matchAll(/^\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/gm)].map((m) => m[1]))];
 
-  const PfDeep = { classKey, holdings, gradeDetail, opportunities, oppText, oppPrompt, oppClean, holdText, holdPrompt, holdClean, idsOf, curMemoPrompt, RF, ERP, nav, riskSplit, project, monthlyPair, scenarios, fundamentals, companies, calendar, build, buildCurrent, text, memoPrompt, memoClean, METRICS };
+  const PfDeep = { classKey, holdings, gradeDetail, opportunities, oppText, oppPrompt, oppClean, holdText, holdPrompt, holdClean, idsOf, curMemoPrompt, swapPrompt, swapClean, RF, ERP, nav, riskSplit, project, monthlyPair, scenarios, fundamentals, companies, calendar, build, buildCurrent, text, memoPrompt, memoClean, METRICS };
   if (typeof module !== "undefined" && module.exports) module.exports = PfDeep;
   else root.PfDeep = PfDeep;
 })(typeof globalThis !== "undefined" ? globalThis : this);
@@ -17584,7 +17616,127 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     return { byHolding, byEtf };
   }
 
-  const PfWhy = { parts, reason, compare, replacements };
+  // ------------------------------------------------------------------ the full case for each switch
+  const rowsBy = (A) => (A.__rb ||= new Map((A.rows || []).map((r) => [r.name, r])));
+  const heldBy = (A) => (A.__hb ||= new Map([...(A.tgt?.held || []), ...(A.tgt?.avoided || [])].map((h) => [h.name, h])));
+  /** Industry exposure of a holding (its top industries) or a candidate ETF (its look-through vector), as [[name, weight]]. */
+  function exposure(x) {
+    if (x?.vec?.ind) return Object.entries(x.vec.ind).filter(([k, w]) => !k.startsWith("(") && w > 0).sort((a, b) => b[1] - a[1]);
+    return (x?.industries || []).filter((g) => g.weight > 0).map((g) => [g.name, g.weight]);
+  }
+  /**
+   * What an exposure adds up to through the industry runs: the 12-month expectation and conviction, the chance of a
+   * rise, the bull and bear moves, valuation against each industry's own history, quality and growth, the share in the
+   * runs' target industries and in industries they avoid. Weighted over the covered part.
+   */
+  function profile(A, ex) {
+    const rb = rowsBy(A), hb = heldBy(A); let cov = 0; const acc = {};
+    const add = (k, v, w) => { if (isNum(v)) { acc[k] = (acc[k] || 0) + v * w; acc[k + "_w"] = (acc[k + "_w"] || 0) + w; } };
+    let inT = 0, inAvoid = 0;
+    for (const [name, w] of ex) { const r = rb.get(name), h = hb.get(name); if (!r && !h) continue; cov += w;
+      if (h && !h.avoided && h.target > 0) inT += w; if (h?.avoided) inAvoid += w;
+      add("exp12", r?.exp12, w); add("z", h?.z ?? r?.z, w); add("p_up", r?.p_up, w); add("pe_pct", r?.pe_pct, w); add("fwd_pe", r?.fwd_pe > 0 && r.fwd_pe < 200 ? r.fwd_pe : NaN, w);
+      add("roe", r?.roe, w); add("opm", r?.opm, w); add("eps_growth", isNum(r?.eps_growth) && Math.abs(r.eps_growth) < 5 ? r.eps_growth : NaN, w); add("bull", r?.bull?.move, w); add("bear", r?.bear?.move, w); add("vol", r?.vol, w); }
+    const g = (k) => (acc[k + "_w"] > 0 ? acc[k] / acc[k + "_w"] : NaN), tot = ex.reduce((a, [, w]) => a + w, 0) || 1;
+    return { cov: cov / tot, inT: inT / tot, inAvoid: inAvoid / tot, exp12: g("exp12"), z: g("z"), p_up: g("p_up"), pe_pct: g("pe_pct"), fwd_pe: g("fwd_pe"), roe: g("roe"), opm: g("opm"), eps_growth: g("eps_growth"), bull: g("bull"), bear: g("bear"), vol: g("vol") };
+  }
+  const cosine = (a, b) => { const m = new Map(a); let d = 0, na = 0, nb = 0; for (const [, w] of a) na += w * w; for (const [k, w] of b) { nb += w * w; d += w * (m.get(k) || 0); } return na && nb ? d / Math.sqrt(na * nb) : 0; };
+  /**
+   * The switches in a version: each current holding it trims, replaces or sells (code's action, or the review's), paired
+   * with the ETF in the version that does the same job most closely (the most alike by industries; for a bond-free
+   * holding never a bond fund), else the one the review names, else the code's alternative.
+   */
+  function pairs(A, key, review = []) {
+    const sel = A.sels?.[key], held = (A.cands || []).map((c, i) => ({ c, w: sel?.w?.[i] || 0 })).filter((x) => x.w > 0), rv = new Map((review || []).map((r) => [r.id, r]));
+    return (A.holdings || []).map((h, i) => { const r = rv.get(`H${i + 1}`), act = h.broad ? "replace" : r?.action || h.action; if (!["trim", "replace", "sell"].includes(act)) return null;
+      const ex = exposure(h), best = held.filter((x) => !x.c.isBond && x.c.symbol !== h.ticker).map((x) => ({ x, sim: cosine(ex, exposure(x.c)) })).sort((a, b) => b.sim - a.sim)[0];
+      const namedAll = [...new Set([...String(r?.instead || "").matchAll(/\b([A-Z]{2,5})\b/g)].map((m) => m[1]).filter((t) => held.some((x) => x.c.symbol === t) && t !== h.ticker))], named = namedAll[0];
+      // The review's choice first (what the portfolio manager meant the money to buy), then the most alike ETF.
+      const sym = named || (best && best.sim >= 0.3 ? best.x.c.symbol : held.some((x) => x.c.symbol === h.alternative?.symbol) ? h.alternative.symbol : best?.x.c.symbol);
+      // A broad fund's money is spread over several ETFs: the others are named so the case says so (also).
+      return sym ? { h, i, act, sym, sim: best?.sim || 0, w: held.find((x) => x.c.symbol === sym)?.w || 0, also: namedAll.filter((t) => t !== sym) } : null; }).filter(Boolean);
+  }
+  const P = (s, k) => s?.periods?.find((q) => q.k === k)?.ret, Y = (s, y) => s?.years?.find((q) => q.year === y)?.ret;
+  const top3 = (ex, A) => ex.slice(0, 3).map(([n, w]) => `${n} ${pc(w, 0)}${rowsBy(A).get(n)?.call12 ? ` (${rowsBy(A).get(n).call12})` : ""}`).join(", ");
+  const whyInd = (A, name) => { const h = heldBy(A).get(name); if (!h?.reasons?.length) return ""; const rs = h.reasons.slice().sort((a, b) => Math.abs(b.pts) - Math.abs(a.pts)).slice(0, 3);
+    return `${h.avoided ? "the runs avoid it" : `the runs ${h.target > h.market ? "overweight" : "hold"} it`}: ${rs.map((r) => `${r.label} ${r.pts >= 0 ? "for" : "against"}`).join(", ")}`; };
+  const edge = (va, vb, dir, tol) => (isNum(va) && isNum(vb) && Math.abs(va - vb) > tol ? ((dir === "up" ? vb > va : vb < va) ? "b" : "a") : isNum(vb) && !isNum(va) ? null : null);
+  /**
+   * The case for one switch, count by count, from the analysis's numbers: what each really owns, the runs' outlook and
+   * why they like or avoid those industries, valuation, quality and growth, concentration and overlap, risk on its own
+   * and inside the portfolio, the record, and income and cost on the money moved. Each count: {name, a, b, edge}.
+   */
+  function swapCase(A, key, pr) {
+    const h = pr.h, c = (A.cands || []).find((x) => x.symbol === pr.sym), d = A.deep?.[pr.sym] || {}; if (!c) return null;
+    const exA = exposure(h), exB = exposure(c), pa = profile(A, exA), pb = profile(A, exB), sa = h.stats, sb = d.stats || c.stats;
+    const total = A.current?.total || A.pf?.amount || 10000, amt = h.weight * total, V = A.pf?.versions?.[key], rk = V?.risk?.rows?.find((x) => x.symbol === pr.sym);
+    const ovA = Math.max(0, ...(A.current?.ach?.pairs || []).filter((x) => x.a === h.ticker || x.b === h.ticker).map((x) => x.overlap), h.broad ? A.current?.maxOverlap || 0 : 0);
+    const ovB = Math.max(0, ...(A.views?.[key]?.ach?.pairs || []).filter((x) => x.a === pr.sym || x.b === pr.sym).map((x) => x.overlap));
+    const big = (A.current?.ach?.stocks || [])[0], bigB = (A.views?.[key]?.ach?.stocks || [])[0];
+    const nA = h.type === "stock" ? 1 : NaN, nB = c.vec?.n, effB = c.vec?.effN;
+    const L = [];
+    L.push({ name: "What it really owns", a: h.type === "stock" ? `one company, in ${exA[0]?.[0] || "its industry"}${rowsBy(A).get(exA[0]?.[0])?.call12 ? ` (the runs: ${rowsBy(A).get(exA[0][0]).call12})` : ""}` : top3(exA, A),
+      b: top3(exB, A), sub: `in the runs' target industries: ${pc(pa.inT, 0)} against ${pc(pb.inT, 0)}${pa.inAvoid > 0.02 || pb.inAvoid > 0.02 ? `; in industries they avoid: ${pc(pa.inAvoid, 0)} against ${pc(pb.inAvoid, 0)}` : ""}`, edge: edge(pa.inT - pa.inAvoid, pb.inT - pb.inAvoid, "up", 0.05) });
+    L.push({ name: "The runs' outlook", a: `${sg(pa.exp12)} expected over 12 months, ${isNum(pa.p_up) ? Math.round(pa.p_up) + "% chance of a rise" : "—"}, conviction ${isNum(pa.z) ? (pa.z >= 0 ? "+" : "") + pa.z.toFixed(2) : "—"}`,
+      b: `${sg(pb.exp12)} expected, ${isNum(pb.p_up) ? Math.round(pb.p_up) + "% chance of a rise" : "—"}, conviction ${isNum(pb.z) ? (pb.z >= 0 ? "+" : "") + pb.z.toFixed(2) : "—"}`, sub: isNum(pa.bull) && isNum(pb.bull) ? `bull / bear: ${sg(pa.bull, 0)} / ${sg(pa.bear, 0)} against ${sg(pb.bull, 0)} / ${sg(pb.bear, 0)}` : "", edge: edge(pa.exp12, pb.exp12, "up", 0.5) });
+    // Why: the industry that weighs on the holding most (its least-liked big one) against the one the replacement leans on most.
+    const zOf = (n) => heldBy(A).get(n)?.z ?? rowsBy(A).get(n)?.z ?? 0, big4 = (ex) => ex.slice(0, 4).filter(([, w]) => w >= 0.05);
+    const drag = big4(exA).sort((x, y) => zOf(x[0]) - zOf(y[0]))[0] || exA[0], draw = big4(exB).sort((x, y) => zOf(y[0]) * y[1] - zOf(x[0]) * x[1])[0] || exB[0];
+    const wa = drag ? whyInd(A, drag[0]) : "", wb = draw ? whyInd(A, draw[0]) : "";
+    if (wa || wb) L.push({ name: "Why the runs feel that way", a: wa ? `${drag[0]} (${pc(drag[1], 0)} of it): ${wa}` : "—", b: wb ? `${draw[0]} (${pc(draw[1], 0)} of it): ${wb}` : "—", edge: edge(pa.z, pb.z, "up", 0.1) });
+    L.push({ name: "Valuation", a: `${isNum(pa.fwd_pe) ? `forward P/E ${pa.fwd_pe.toFixed(1)}, ` : ""}${isNum(pa.pe_pct) ? `${ord(Math.round(pa.pe_pct * 100))} percentile of its own history` : "—"}`, b: `${isNum(pb.fwd_pe) ? `forward P/E ${pb.fwd_pe.toFixed(1)}, ` : ""}${isNum(pb.pe_pct) ? `${ord(Math.round(pb.pe_pct * 100))} percentile` : "—"}`, sub: "lower = cheaper than usual", edge: edge(pa.pe_pct, pb.pe_pct, "down", 0.1) });
+    L.push({ name: "Quality and growth", a: `return on equity ${pc(pa.roe, 0)}, margin ${pc(pa.opm, 0)}, earnings growth ${pc(pa.eps_growth, 0)}`, b: `return on equity ${pc(pb.roe, 0)}, margin ${pc(pb.opm, 0)}, earnings growth ${pc(pb.eps_growth, 0)}${isNum(c.quality) ? `; its companies rank ${c.quality}/100 for this goal` : ""}`, edge: edge(pa.roe, pb.roe, "up", 0.03) });
+    L.push({ name: "Concentration and overlap", a: `${h.type === "stock" ? "a single stock" : "a fund"}${ovA > 0.15 ? `; shares ${pc(ovA, 0)} of its stocks with another holding` : ""}${big && (h.ticker === big.symbol || h.broad) ? `; today's largest look-through stock is ${big.symbol} at ${pc(big.weight)}` : ""}`,
+      b: `${isNum(nB) ? `${nB} holdings` : "a fund"}${isNum(effB) ? ` (about ${Math.round(effB)} effective)` : ""}${ovB > 0 ? `; overlaps ${pc(ovB, 0)} with the closest fund in the new mix` : ""}${bigB ? `; the new mix's largest stock is ${bigB.symbol} at ${pc(bigB.weight)}` : ""}`, edge: edge(h.type === "stock" ? 1 : ovA, h.type === "stock" ? (effB > 1 ? 0 : 1) : ovB, "down", 0.05) });
+    L.push({ name: "Risk on its own", a: `volatility ${pc(sa?.risk?.vol, 0)}, beta ${isNum(sa?.risk?.beta) ? sa.risk.beta.toFixed(2) : "—"}, worst drop ${pc(sa?.drawdown?.depth, 0)}, ${isNum(Y(sa, 2022)) ? `2022 ${sg(Y(sa, 2022) * 100, 0)}` : ""}`,
+      b: `volatility ${pc(sb?.risk?.vol, 0)}, beta ${isNum(sb?.risk?.beta) ? sb.risk.beta.toFixed(2) : "—"}, worst drop ${pc(sb?.drawdown?.depth, 0)}, ${isNum(Y(sb, 2022)) ? `2022 ${sg(Y(sb, 2022) * 100, 0)}` : ""}`, edge: edge(sa?.risk?.vol, sb?.risk?.vol, "down", 0.02) });
+    L.push({ name: "Risk inside the portfolio", a: `${pc(h.weight, 0)} of today's money, in a portfolio with ${pc(A.current?.bonds || 0, 0)} in bonds and ${pc(A.current?.vol, 1)} volatility`,
+      b: `${pc(pr.w, 1)} of the new mix${rk ? `, ${pc(rk.contrib, 0)} of its risk` : ""}, next to ${pc(A.views?.[key]?.bonds, 0)} in bonds: the mix runs ${pc(A.sels?.[key]?.vol, 1)} volatility`, edge: edge(A.current?.vol, A.sels?.[key]?.vol, "down", 0.005) });
+    L.push({ name: "The record", a: `3 years ${sg(P(sa, "3Y") * 100)} a year, 5 years ${sg(P(sa, "5Y") * 100)}; ahead of the S&P 500 in ${pc(sa?.rolling?.beat, 0)} of rolling 12 months`,
+      b: `3 years ${sg(P(sb, "3Y") * 100)} a year, 5 years ${sg(P(sb, "5Y") * 100)}; ahead in ${pc(sb?.rolling?.beat, 0)}`, sub: "the record only; the outlook above is what the runs expect next", edge: edge(P(sa, "3Y"), P(sb, "3Y"), "up", 0.01) });
+    const netA = (h.yield || 0) - (h.expense || 0), netB = (c.yield || 0) - (c.expense || 0);
+    L.push({ name: `Income and cost on the ${usd0(amt)} moved`, a: `pays ${usd0(amt * (h.yield || 0))} a year, costs ${usd0(amt * (h.expense || 0))}`, b: `pays ${usd0(amt * (c.yield || 0))}, costs ${usd0(amt * (c.expense || 0))}`, edge: edge(netA, netB, "up", 0.0005) });
+    const wins = L.filter((x) => x.edge === "b").map((x) => x.name), gives = L.filter((x) => x.edge === "a").map((x) => x.name);
+    return { a: h.ticker, b: pr.sym, act: pr.act, weight: h.weight, amount: amt, rows: L, wins, gives, pa, pb, also: pr.also || [],
+      line: `${pr.sym} wins ${wins.length} of ${L.length} counts${wins.length ? ` (${wins.slice(0, 4).map((x) => x.toLowerCase()).join(", ")}${wins.length > 4 ? "…" : ""})` : ""}${gives.length ? `; ${h.ticker} keeps the edge on ${gives.map((x) => x.toLowerCase()).join(", ")}` : ""}.` };
+  }
+  /** What the whole change does to the portfolio, today against the version, measure by measure. */
+  function impact(A, key) {
+    const C = A.current, V = A.views?.[key], S = A.sels?.[key], g0 = A.grades?.current, g1 = A.grades?.[key]; if (!C || !V) return null;
+    const total = C.total || A.pf?.amount || 10000, ex0 = Object.entries(C.vec?.ind || {}).filter(([k]) => !k.startsWith("(")), ex1 = Object.entries((A.pf?.versions?.[key]?.holdings || []).reduce((m, x) => { const c = (A.cands || []).find((y) => y.symbol === x.symbol); for (const [k, w] of Object.entries(c?.vec?.ind || {})) if (!k.startsWith("(")) m[k] = (m[k] || 0) + w * x.w; return m; }, {}));
+    const p0 = profile(A, ex0), p1 = profile(A, ex1), st = (x, l) => x?.episodes?.find((e) => e.label === l)?.ret;
+    const T0 = A.pf?.current?.track, T1 = A.pf?.versions?.[key]?.track;
+    const M = [["Grade", g0 ? `${g0.letter} (${Math.round(g0.score)})` : "—", g1 ? `${g1.letter} (${Math.round(g1.score)})` : "—", edge(g0?.score, g1?.score, "up", 1)],
+      ["Volatility (the goal's ceiling " + pc(A.goalFull?.vol, 0) + ")", pc(C.vol), pc(S?.vol), edge(C.vol, S?.vol, "down", 0.003)],
+      ["Worst drop in 5 years", pc(T0?.drawdown?.depth), pc(T1?.drawdown?.depth), edge(T0?.drawdown?.depth, T1?.drawdown?.depth, "up", 0.01)],
+      ["COVID crash (Feb–Mar 2020)", pc(st(C.stress, "COVID crash")), pc(st(V.stress, "COVID crash")), edge(st(C.stress, "COVID crash"), st(V.stress, "COVID crash"), "up", 0.01)],
+      ["2022 rate shock", pc(st(C.stress, "2022 rate shock")), pc(st(V.stress, "2022 rate shock")), edge(st(C.stress, "2022 rate shock"), st(V.stress, "2022 rate shock"), "up", 0.01)],
+      ["Bonds (the goal's band " + (A.goalFull?.bonds ? `${pc(A.goalFull.bonds[0], 0)}–${pc(A.goalFull.bonds[1], 0)}` : "—") + ")", pc(C.bonds || 0, 0), pc(V.bonds, 0), null],
+      ["In the runs' target industries", pc(p0.inT, 0), pc(p1.inT, 0), edge(p0.inT, p1.inT, "up", 0.03)],
+      ["In industries the runs avoid", pc(p0.inAvoid, 0), pc(p1.inAvoid, 0), edge(p0.inAvoid, p1.inAvoid, "down", 0.03)],
+      ["The runs' 12-month expectation (stocks)", sg(p0.exp12), sg(p1.exp12), edge(p0.exp12, p1.exp12, "up", 0.3)],
+      ["Valuation (P/E percentile of its own history)", isNum(p0.pe_pct) ? ord(Math.round(p0.pe_pct * 100)) : "—", isNum(p1.pe_pct) ? ord(Math.round(p1.pe_pct * 100)) : "—", edge(p0.pe_pct, p1.pe_pct, "down", 0.05)],
+      ["Largest single stock", C.ach?.stocks?.[0] ? `${C.ach.stocks[0].symbol} ${pc(C.ach.stocks[0].weight)}` : "—", V.ach?.stocks?.[0] ? `${V.ach.stocks[0].symbol} ${pc(V.ach.stocks[0].weight)}` : "—", edge(C.ach?.stocks?.[0]?.weight, V.ach?.stocks?.[0]?.weight, "down", 0.01)],
+      ["Most overlap between two funds", pc(C.maxOverlap, 0), pc(Math.max(0, ...(V.ach?.pairs || []).map((x) => x.overlap)), 0), edge(C.maxOverlap, Math.max(0, ...(V.ach?.pairs || []).map((x) => x.overlap)), "down", 0.03)],
+      ["Income a year", usd0(total * (C.yield || 0)), usd0(total * (V.yield || 0)), edge(C.yield, V.yield, "up", 0.001)],
+      ["Cost a year", usd0(total * (C.cost || 0)), usd0(total * (V.cost || 0)), edge(C.cost, V.cost, "down", 0.0003)]];
+    const rows = M.map(([label, a, b, e]) => ({ label, a, b, edge: e }));
+    return { rows, better: rows.filter((r) => r.edge === "b").length, worse: rows.filter((r) => r.edge === "a").map((r) => r.label) };
+  }
+  const ord = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
+  const usd0 = (v) => (isNum(v) ? `$${Math.round(v).toLocaleString("en-US")}` : "—");
+  /** The facts one switch's analyst writes from (S#), built from swapCase and impact. */
+  function swapFacts(A, key, cs) {
+    const L = [`[S1] The switch: ${cs.act} ${cs.a} (${pc(cs.weight, 1)} of today's portfolio, ${usd0(cs.amount)}) for ${cs.b}, which the recommended mix holds${cs.also?.length ? `; the rest of the money is spread over ${cs.also.join(", ")}, so judge the switch against the whole new mix (the last S# lines), not ${cs.b} alone` : ""}.`];
+    cs.rows.forEach((r) => L.push(`[S${L.length + 1}] ${r.name}: ${cs.a} — ${r.a}; ${cs.b} — ${r.b}${r.sub ? ` (${r.sub})` : ""}.`));
+    const im = impact(A, key); if (im) L.push(`[S${L.length + 1}] The whole change, today → the recommended mix: ${im.rows.map((r) => `${r.label} ${r.a} → ${r.b}`).join("; ")}.`);
+    const scen = (name) => { const r = rowsBy(A).get(name); return r?.bull?.text ? `${name}: bull ${r.bull.p}% (${sg(r.bull.move, 0)}): ${r.bull.text} Base ${r.base?.p}% (${sg(r.base?.move, 0)}). Bear ${r.bear?.p}% (${sg(r.bear?.move, 0)}): ${r.bear?.text}` : ""; };
+    const sa = scen(exposure(A.holdings.find((x) => x.ticker === cs.a) || {})[0]?.[0]), sb = scen(exposure((A.cands || []).find((x) => x.symbol === cs.b) || {})[0]?.[0]);
+    if (sa) L.push(`[S${L.length + 1}] The runs' scenarios for ${cs.a}'s main industry, ${sa}`); if (sb && sb !== sa) L.push(`[S${L.length + 1}] The runs' scenarios for ${cs.b}'s main industry, ${sb}`);
+    return L.join("\n");
+  }
+
+  const PfWhy = { parts, reason, compare, replacements, pairs, profile, swapCase, impact, swapFacts };
   if (typeof module !== "undefined" && module.exports) module.exports = PfWhy;
   else root.PfWhy = PfWhy;
 })(typeof window !== "undefined" ? window : globalThis);
@@ -25702,13 +25854,20 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     const deepAsks = heldSyms.map((s) => { const facts = EtfDeep.text(res.deep[s], goal, EtfDeep.role(s, sel, res.cands, res.T), { mixLabel: "this mix", others: heldSyms.filter((x) => x !== s) }) + (hNow ? "\n" + hNow : ""); etfFacts[s] = facts;
       return sampleJson(EtfDeep.prompt(s, goal, facts, { improving: !!res.current }), { modelTier: "complex" }).then((x) => { etfs[s] = EtfDeep.clean(x, EtfDeep.idsOf(facts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; }); });
     // The opportunities desk and the holding-by-holding review, written once (with the first version).
-    let desk = null, deskFacts = "", review = null, reviewFacts = "";
+    let desk = null, deskFacts = "", review = null, reviewFacts = ""; const swaps = {}, swapFacts = {};
     if (key === (res.current ? "improved" : "recommended")) {
       const mixLine = `[X1] The recommended mix (${key === "improved" ? "fix what you have" : "best from scratch"}): ${res.cands.map((c, i) => [c.symbol, sel.w[i]]).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).map(([s, w]) => `${s} ${(w * 100).toFixed(1)}%`).join(", ")}.`;
       const hText = res.holdings?.length ? PfDeep.holdText(res.holdings) : "";
       if (res.desk?.length) { const facts = PfDeep.oppText(res.desk, goal) + (hText ? "\n" + hText : "") + "\n" + mixLine; deskFacts = facts;
         deepAsks.push(sampleJson(PfDeep.oppPrompt(goal, PfDeep.oppText(res.desk, goal), { holdings: (hText ? hText + "\n" : "") + mixLine }), { modelTier: "complex" }).then((x) => { desk = PfDeep.oppClean(x, PfDeep.idsOf(facts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })); }
-      if (hText) { reviewFacts = hText + "\n" + mixLine; deepAsks.push(sampleJson(PfDeep.holdPrompt(goal, reviewFacts), { modelTier: "complex" }).then((x) => { review = PfDeep.holdClean(x, PfDeep.idsOf(reviewFacts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })); }
+      // The holding-by-holding review, then each switch it makes argued in full by its own analyst (PfWhy.pairs follows
+      // the review's choices; the facts are the switch count by count, the holding and the replacement's own facts).
+      if (hText) { reviewFacts = hText + "\n" + mixLine;
+        deepAsks.push(sampleJson(PfDeep.holdPrompt(goal, reviewFacts), { modelTier: "complex" }).then((x) => { review = PfDeep.holdClean(x, PfDeep.idsOf(reviewFacts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })
+          .then(() => Promise.all(PfWhy.pairs(res, key, review || []).map((pr) => { const cs = PfWhy.swapCase(res, key, pr); if (!cs) return null;
+            const facts = PfWhy.swapFacts(res, key, cs) + "\n" + PfDeep.holdText([pr.h]) + (res.deep?.[pr.sym] ? "\n" + EtfDeep.text(res.deep[pr.sym], goal, EtfDeep.role(pr.sym, sel, res.cands, res.T), { mixLabel: "this mix" }) : "");
+            return sampleJson(PfDeep.swapPrompt(goal, facts, { a: pr.h.ticker, b: pr.sym, act: pr.act }), { modelTier: "complex" })
+              .then((x) => { const c = PfDeep.swapClean(x, PfDeep.idsOf(facts)); if (c) { swaps[pr.h.ticker] = { sym: pr.sym, ...c }; swapFacts[pr.h.ticker] = facts; } }).catch((e) => { if (FATAL.has(e?.code)) throw e; }); })))); }
     }
     // Today's portfolio analyzed in full (Your portfolio): why it scores what it does and what would lift it.
     let curMemo = null, curMemoFacts = "";
@@ -25720,7 +25879,7 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     if (res.pf?.versions?.[key]) { memoFacts = ds.text + "\n" + PfDeep.text(res.pf.versions[key], key === "improved" ? res.pf.current : null, res.deep, { grade: res.grades?.[key]?.letter, curGrade: res.grades?.current?.letter, cost: vw.cost, yield: vw.yield, amount: res.pf.amount });
       deepAsks.push(sampleJson(PfDeep.memoPrompt(goal, memoFacts, { improving: !!res.current && key === "improved" }), { modelTier: "complex" }).then((x) => { memo = PfDeep.memoClean(x, EtfStrat.idsOf(memoFacts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })); }
     const [got] = await Promise.all([Promise.all(asks), Promise.all(deepAsks)]);
-    return { allocation: got[0], selection: got[1], risks: got[2], verdict: got[3] || null, etfs, etfFacts, memo, memoFacts, curMemo, curMemoFacts, desk, deskFacts, review, reviewFacts, dossier: ds.text, ids: ds.ids, at: new Date().toISOString() };
+    return { allocation: got[0], selection: got[1], risks: got[2], verdict: got[3] || null, etfs, etfFacts, memo, memoFacts, curMemo, curMemoFacts, desk, deskFacts, review, reviewFacts, swaps, swapFacts, dossier: ds.text, ids: ds.ids, at: new Date().toISOString() };
   }
   // ------------------------------------------------------------- the Analysis tab: grade, then recommendations
   function recGoalDefaults() { return { ...EtfRec.UG.DEFAULT, amount: 10000, maxVol: "", minN: 8, maxN: 12, maxCost: 0.75, intl: false, bonds: true, exclude: "" }; }
@@ -25853,12 +26012,12 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
   function holdingsView(A) {
     const H = A.holdings || []; if (!H.length) return "";
     const W = A.write?.improved || A.write?.recommended || {}, R = new Map((W.review || []).map((r) => [r.id, r])), wr = (t) => recRich(t, W.reviewFacts || "");
-    const AC = { keep: "pos", add: "pos2", trim: "warn", replace: "neg", sell: "neg2" }, RP = PfWhy.replacements(A, A.write?.improved ? "improved" : "recommended", W.review);
+    const AC = { keep: "pos", add: "pos2", trim: "warn", replace: "neg", sell: "neg2" }, SW = new Map(pfSwaps(A).list.map((x) => [x.h.ticker, x]));
     return `<section class="panel"><div class="panel-head"><h2>Your holdings, one by one</h2><span class="small muted">each one's record against the S&amp;P 500, what the runs expect for its industries, and what to do</span></div><div class="pf-cards" style="grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr))">${H.map((h, i) => { const r = R.get(`H${i + 1}`), act = h.broad ? "replace" : r?.action || h.action, s = h.stats, P = (k) => s?.periods?.find((q) => q.k === k);
       return `<div class="pf-card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><button class="linkbtn tick" ${h.type === "stock" ? `data-co="${esc(h.ticker)}"` : `data-fund="${esc(h.ticker)}"`} style="font-size:18px">${esc(h.ticker)}</button> <span class="pf-type">${h.type}</span><div class="small muted">${esc(showC(h.name, 40))}</div></div><div style="text-align:right"><span class="pill ${AC[act] || "neu"}" style="font-size:13px">${esc(act.toUpperCase())}</span><div class="mono small">${pct(h.weight, false, 1)}</div></div></div>
         ${r?.headline ? `<div><b>${wr(r.headline)}</b></div>` : ""}${r?.why ? `<div class="small">${wr(r.why)}</div>` : h.why.length ? `<div class="small">${esc(h.why.join("; "))}</div>` : ""}
         ${r?.instead ? `<div class="small"><b>Instead:</b> ${wr(r.instead)}</div>` : h.alternative ? `<div class="small"><b>Instead:</b> <b class="tick">${esc(h.alternative.symbol)}</b> <span class="muted">${esc(h.alternative.why)}</span></div>` : ""}
-        ${RP.byHolding.get(h.ticker) ? swapBox(h, RP.byHolding.get(h.ticker), A, r?.better || "") : ""}
+        ${r?.better ? `<div class="small"><b>Why it's better:</b> ${wr(r.better)}</div>` : ""}${SW.get(h.ticker) ? swapCaseView(A, SW.get(h.ticker)) : ""}
         ${s ? `<div class="tbl-wrap"><table class="wrap-table" style="font-size:12px"><thead><tr><th></th>${["1Y", "3Y", "5Y"].map((k) => `<th class="n">${k}</th>`).join("")}</tr></thead><tbody><tr><td>${esc(h.ticker)}</td>${["1Y", "3Y", "5Y"].map((k) => `<td class="n ${cls(P(k)?.ret)}"><b>${pct(P(k)?.ret)}</b></td>`).join("")}</tr><tr><td class="muted">S&amp;P 500</td>${["1Y", "3Y", "5Y"].map((k) => `<td class="n muted">${pct(P(k)?.spy)}</td>`).join("")}</tr></tbody></table></div>
           <div class="small muted">vol ${pct(s.risk.vol, false, 0)} · beta ${fix(s.risk.beta)} · worst drop ${pct(s.drawdown.depth)} · ${pct(s.drawdown.from_high)} from high · cost ${pct(h.expense, false, 2)} · yield ${pct(h.yield, false, 1)} · expected ${pct(h.mu, false)}/yr</div>` : ""}
         ${h.industries.length ? `<div class="small">${h.industries.slice(0, 4).map((g) => `<span class="chip-s">${esc(g.name)} ${pct(g.weight, false, 0)} · <span class="${(g.z || 0) > 0.15 ? "up" : (g.z || 0) < -0.15 ? "down" : ""}">${esc(g.call12 || "—")}</span></span>`).join(" ")}</div>` : ""}</div>`; }).join("")}</div></section>`;
@@ -25882,16 +26041,38 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     return `<section class="panel" id="${id}"><div class="panel-head"><h2>${cur ? `Why it scores ${Math.round(P.score)} (${esc(P.letter)})` : `Why it scores ${Math.round(P.score)} (${esc(P.letter)})`}</h2><span class="small muted">${cur ? "every grade, the points it costs, why, and what would raise it" : "grade by grade against today's portfolio"}</span></div>
       ${beh}<p class="small" style="margin:0 0 10px">${intro}</p><div class="why-grid">${rows}</div></section>`;
   }
-  /** A holding against what replaces it (PfWhy.compare), with the written reason where the review gave one. */
-  function swapBox(h, sym, A, better = "") {
-    const c = (A.cands || []).find((x) => x.symbol === sym), d = A.deep?.[sym]; if (!c && !d) return "";
-    const cmp = PfWhy.compare({ label: h.ticker, stats: h.stats, expense: h.expense, yield: h.yield, mu: h.mu }, { label: sym, stats: d?.stats || c?.stats, expense: c?.expense ?? d?.expense, yield: c?.yield ?? d?.yield, mu: c?.mu ?? d?.mu });
-    const f = (v, k) => (k === "num" ? fix(v, 2) : k === "pct2" ? pct(v, false, 2) : k === "pct" ? pct(v, false, 1) : pct(v));
-    const mark = (r, side) => (r.better === side ? ` <span class="up">✓</span>` : "");
-    const W = A.write?.improved || A.write?.recommended || {};
-    return `<details class="swap"><summary class="small"><b>Why ${esc(sym)} is better than ${esc(h.ticker)}</b>${cmp.line ? ` <span class="muted">${esc(cmp.line)}</span>` : ""}</summary>
-      ${better ? `<p class="small" style="margin:6px 0">${recRich(better, W.reviewFacts || "")}</p>` : ""}
-      <div class="tbl-wrap"><table class="wrap-table nostack" style="font-size:12px"><thead><tr><th>Measure</th><th class="n">${esc(h.ticker)}</th><th class="n">${esc(sym)}</th></tr></thead><tbody>${cmp.rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="n">${f(r.a, r.kind)}${mark(r, "a")}</td><td class="n">${f(r.b, r.kind)}${mark(r, "b")}</td></tr>`).join("")}</tbody></table></div></details>`;
+  /** The switches the first version makes (PfWhy.pairs, following the review), keyed by the holding's ticker. */
+  function pfSwaps(A) { const key = A.write?.improved ? "improved" : A.sels?.improved ? "improved" : "recommended", W = A.write?.[key] || A.write?.improved || A.write?.recommended || {};
+    return { key, W, list: A.current ? PfWhy.pairs(A, key, W.review || []) : [] }; }
+  /**
+   * One switch argued in full: the verdict and the case (the switch's own analyst, in new analyses), then every count
+   * side by side with who has the edge and what it means, what the client gives up, when keeping it would be right and
+   * how to switch. Code's counts always show; the written parts where the analysis has them.
+   */
+  function swapCaseView(A, pr, { open = false } = {}) {
+    const { key, W } = pfSwaps(A), cs = PfWhy.swapCase(A, key, pr); if (!cs) return "";
+    const X = W.swaps?.[pr.h.ticker]?.sym === pr.sym ? W.swaps[pr.h.ticker] : null, wr = (t) => recRich(t, W.swapFacts?.[pr.h.ticker] || "");
+    const why = new Map((X?.counts || []).map((c) => [c.name.toLowerCase(), c.why]));
+    const pill = (e) => (e === "b" ? `<span class="pill pos">${esc(cs.b)}</span>` : e === "a" ? `<span class="pill warn">${esc(cs.a)}</span>` : `<span class="pill neu">even</span>`);
+    const counts = cs.rows.map((r) => `<div class="sw-count"><div class="sw-top"><b>${esc(r.name)}</b>${pill(r.edge)}</div>
+      <div class="small"><span class="tick">${esc(cs.a)}</span> ${esc(r.a)}</div><div class="small"><span class="tick">${esc(cs.b)}</span> ${esc(r.b)}</div>${r.sub ? `<div class="small faint">${esc(r.sub)}</div>` : ""}
+      ${why.get(r.name.toLowerCase()) ? `<div class="small sw-why">${wr(why.get(r.name.toLowerCase()))}</div>` : ""}</div>`).join("");
+    const rest = (W.review || []).find((r) => r.id === `H${pr.i + 1}`)?.instead;
+    return `<details class="swap"${open ? " open" : ""}><summary><b>Why ${esc(cs.b)} instead of ${esc(cs.a)}</b> <span class="small muted">${X?.verdict ? wr(X.verdict) : esc(cs.line)}</span></summary>
+      ${cs.also.length ? `<p class="small" style="margin:6px 0"><b>The money is spread:</b> ${esc(cs.a)}'s $${Math.round(cs.amount).toLocaleString("en-US")} goes to ${esc([cs.b, ...cs.also].join(", "))}. Below is ${esc(cs.b)}, the biggest part, count by count; "What the change does to your whole portfolio" shows the rest.</p>` : ""}
+      ${X?.case ? `<div class="prose small">${String(X.case).split(/\n+/).filter(Boolean).map((t) => `<p>${wr(t)}</p>`).join("")}</div>` : ""}
+      <div class="sw-grid">${counts}</div>
+      ${X?.give_up ? `<div class="small"><b>What you give up:</b> ${wr(X.give_up)}</div>` : cs.gives.length ? `<div class="small"><b>What you give up:</b> ${esc(cs.a)} keeps the edge on ${esc(cs.gives.map((g) => g.toLowerCase()).join(", "))}.</div>` : ""}
+      ${X?.wrong_if?.length ? `<div class="small"><b>Keeping ${esc(cs.a)} would be right if:</b><ul class="dlist">${X.wrong_if.map((t) => `<li>${wr(t)}</li>`).join("")}</ul></div>` : ""}
+      ${X?.how ? `<div class="small"><b>How:</b> ${wr(X.how)}</div>` : ""}${rest ? `<div class="small muted"><b>Where the rest goes:</b> ${recRich(rest, W.reviewFacts || "")}</div>` : ""}</details>`;
+  }
+  /** What the whole change does to the portfolio (PfWhy.impact): today against the version, measure by measure. */
+  function impactView(A, key, id = "pf-impact") {
+    const im = PfWhy.impact(A, key); if (!im) return "";
+    const LBL = { improved: "Fix what you have", recommended: "Best mix from scratch", conviction: "High conviction", simpler: "Simplest" };
+    return `<section class="panel" id="${id}"><div class="panel-head"><h2>What the change does to your whole portfolio</h2><span class="small muted">today against ${esc(LBL[key] || "the new mix")}: better on ${im.better} of ${im.rows.length}${im.worse.length ? `; worse on ${esc(im.worse.join(", ").toLowerCase())}` : ""}</span></div>
+      <div class="tbl-wrap"><table class="wrap-table nostack im-table"><thead><tr><th>Measure</th><th class="n">Today</th><th class="n">After</th></tr></thead><tbody>${im.rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="n">${esc(r.a)}${r.edge === "a" ? ' <span class="up">✓</span>' : ""}</td><td class="n"><b>${esc(r.b)}</b>${r.edge === "b" ? ' <span class="up">✓</span>' : ""}</td></tr>`).join("")}</tbody></table></div>
+      <p class="small muted" style="margin:6px 0 0">Every switch below is judged on more than its past returns: what it owns, what the research expects and why, valuation, quality, concentration, risk on its own and inside the portfolio, the record, and income and cost.</p></section>`;
   }
   /** Today's portfolio analyzed in full (the strategist's memo of the current holdings), as cards like the investment memo. */
   function curMemoView(A, id = "pf-analysis") {
@@ -25906,10 +26087,9 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
   /** What a recommended ETF replaces in today's portfolio, and why it's better (the analyst's vs_current, the code's side by side). */
   function recVsNow(sym, res, key, W) {
     if (!res.current) return "";
-    const RP = PfWhy.replacements(res, key, (res.write?.improved || res.write?.recommended || {}).review), ts = RP.byEtf.get(sym) || [], vs = W?.etfs?.[sym]?.vs_current;
-    const big = ts.map((t) => (res.holdings || []).find((h) => h.ticker === t)).filter(Boolean).sort((a, b) => b.weight - a.weight)[0];
-    if (!ts.length && !vs) return `<div class="vsnow small"><b>New to your portfolio:</b> it adds what today's holdings don't have.</div>`;
-    return `<div class="vsnow small">${ts.length ? `<b>Replaces:</b> ${ts.map((t) => `<b class="tick">${esc(t)}</b>`).join(", ")}` : "<b>New to your portfolio</b>"}${vs ? `<div>${recRich(vs, W.etfFacts?.[sym] || "")}</div>` : ""}${big ? swapBox(big, sym, res) : ""}</div>`;
+    const prs = pfSwaps(res).list.filter((x) => x.sym === sym).sort((a, b) => b.h.weight - a.h.weight), vs = W?.etfs?.[sym]?.vs_current;
+    if (!prs.length && !vs) return `<div class="vsnow small"><b>New to your portfolio:</b> it adds what today's holdings don't have.</div>`;
+    return `<div class="vsnow small">${prs.length ? `<b>Takes money from:</b> ${prs.map((x) => `<b class="tick">${esc(x.h.ticker)}</b>`).join(", ")}` : "<b>New to your portfolio</b>"}${vs ? `<div>${recRich(vs, W.etfFacts?.[sym] || "")}</div>` : ""}${prs.map((x) => swapCaseView(res, x)).join("")}</div>`;
   }
   /** The opportunities desk. */
   function deskView(A) {
@@ -25949,12 +26129,11 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     const wm = (t) => recRich(t, W.memoFacts || W.dossier || ""), steps = (M?.action_plan || []).slice(0, 5);
     const fixes = !steps.length ? (W.verdict?.fixes || []).slice(0, 5) : [];
     const todo = steps.length || fixes.length ? `<section><div class="ov-h"><h2>What to do</h2>${M?.conviction ? `<span class="pill ${M.conviction >= 7 ? "pos2" : "pos"}">conviction ${M.conviction}/10</span>` : ""}</div>${M?.title ? `<p style="margin:0 0 8px;font-size:16px"><b>${wm(M.title)}</b></p>` : ""}<div style="display:grid;gap:8px">${steps.length ? steps.map((s, i) => `<div class="ov-step"><span class="n">${i + 1}</span><div><b>${esc(s.step)}</b><div class="small">${wm(s.detail)}</div></div></div>`).join("") : fixes.map((f, i) => `<div class="ov-step"><span class="n">${i + 1}</span><div class="small">${recRich(f, W.dossier || "")}</div></div>`).join("")}</div></section>` : "";
-    const RP = A.current ? PfWhy.replacements(A, R.key, (A.write?.improved || A.write?.recommended || {}).review) : null;
+    const SWL = A.current ? pfSwaps(A).list : [], SW = new Map(SWL.map((x) => [x.h.ticker, x]));
     const etfs = `<section><div class="ov-h"><h2>Your new ETFs</h2><button class="sm" data-pf="ana-sub-new">Full details</button></div><div class="ov-grid">${R.held.map(({ c, w }) => { const X = W.etfs?.[c.symbol], s = c.stats || A.deep?.[c.symbol]?.stats, P = (k) => s?.periods?.find((q) => q.k === k), top = Object.entries(c.vec?.ind || {}).filter(([k]) => !k.startsWith("(")).sort((a, b) => b[1] - a[1])[0];
       return `<div class="ov-card"><div class="row"><div><button class="linkbtn sym" data-fund="${esc(c.symbol)}">${esc(c.symbol)}</button>${X?.conviction ? ` <span class="pill ${X.conviction >= 7 ? "pos2" : X.conviction >= 5 ? "pos" : "neu"}">${X.conviction}/10</span>` : ""}<div class="small muted ellip">${esc(showC(c.info?.name || "", 40))}</div></div><div style="text-align:right"><div class="ov-wt">${(w * 100).toFixed(1)}%</div><div class="small muted">${usd(R.total * w)}</div></div></div>
-        ${RP ? (() => { const ts = RP.byEtf.get(c.symbol) || [], big = ts.map((t) => A.holdings.find((h) => h.ticker === t)).filter(Boolean).sort((a, b) => b.weight - a.weight)[0], d = A.deep?.[c.symbol];
-          const cmp = big ? PfWhy.compare({ label: big.ticker, stats: big.stats, expense: big.expense, yield: big.yield, mu: big.mu }, { label: c.symbol, stats: d?.stats || c.stats, expense: c.expense, yield: c.yield, mu: c.mu }) : null;
-          return `<div class="small vsnow">${ts.length ? `<b>Replaces ${ts.map(esc).join(", ")}.</b> ${cmp?.line ? esc(cmp.line) : ""}` : `<b>New:</b> adds what today's holdings don't have.`}${W.etfs?.[c.symbol]?.vs_current ? ` ${recRich(W.etfs[c.symbol].vs_current, W.etfFacts?.[c.symbol] || "")}` : ""}</div>`; })() : ""}
+        ${A.current ? (() => { const prs = SWL.filter((x) => x.sym === c.symbol), cs = prs[0] ? PfWhy.swapCase(A, pfSwaps(A).key, prs[0]) : null;
+          return `<div class="small vsnow">${prs.length ? `<b>Takes money from ${prs.map((x) => esc(x.h.ticker)).join(", ")}.</b> ${cs ? esc(cs.line) : ""}` : `<b>New:</b> adds what today's holdings don't have.`}${W.etfs?.[c.symbol]?.vs_current ? ` ${recRich(W.etfs[c.symbol].vs_current, W.etfFacts?.[c.symbol] || "")}` : ""}</div>`; })() : ""}
         ${X?.verdict ? `<div class="small">${recRich(X.verdict, W.etfFacts?.[c.symbol] || "")}</div>` : c.isBond ? `<div class="small muted">${esc(EtfStrat.BUCKETS[c.bucket] || "Bonds")} · yield ${pct(c.yield, false, 2)}</div>` : top ? `<div class="small muted">${esc(top[0])} ${pct(top[1], false, 0)}</div>` : ""}
         <div class="ov-mini"><div><span class="small muted">1Y</span><b class="${cls(P("1Y")?.ret)}">${pct(P("1Y")?.ret, true, 0)}</b></div><div><span class="small muted">3Y/yr</span><b class="${cls(P("3Y")?.ret)}">${pct(P("3Y")?.ret, true, 0)}</b></div><div><span class="small muted">${c.isBond ? "yield" : "quality"}</span><b>${c.isBond ? pct(c.yield, false, 1) : isNum(c.quality) ? c.quality : "—"}</b></div></div></div>`; }).join("")}</div></section>`;
     const X = W.desk, D = A.desk || [], top = (X?.top?.length ? X.top : D.slice(0, 3).map((_, i) => `Q${i + 1}`)).slice(0, 3), by = new Map((X?.opportunities || []).map((o) => [o.id, o]));
@@ -25964,9 +26143,9 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     const AC = { keep: "pos", add: "pos2", trim: "warn", replace: "neg", sell: "neg2" }, rv = new Map((W.review || []).map((r) => [r.id, r]));
     // What happens to each holding, and why the replacement is better (the review's reason, the code's side by side).
     const RV = (A.write?.improved || A.write?.recommended || {}), rvw = (t) => recRich(t, RV.reviewFacts || "");
-    const hold = (A.holdings || []).length ? `<section><div class="ov-h"><h2>What happens to what you hold</h2><button class="sm" data-pf="ana-sub-portfolio">Details</button></div><div class="ov-holds">${A.holdings.map((h, i) => { const r = (RV.review || []).find((x) => x.id === `H${i + 1}`) || rv.get(`H${i + 1}`), act = h.broad ? "replace" : r?.action || h.action, to = RP?.byHolding.get(h.ticker);
-      return `<div class="ov-hold"><div class="row"><span><b class="tick">${esc(h.ticker)}</b> <span class="mono small muted">${pct(h.weight, false, 0)}</span></span><span class="pill ${AC[act] || "neu"}">${esc(act)}</span></div>${r?.headline ? `<div class="small">${rvw(r.headline)}</div>` : ""}${r?.better ? `<div class="small"><b>Why it's better:</b> ${rvw(r.better)}</div>` : ""}${to ? swapBox(h, to, A) : ""}</div>`; }).join("")}</div></section>` : "";
-    return `<div style="display:grid;gap:18px">${hero}${todo}${etfs}${opps}${hold}</div>`;
+    const hold = (A.holdings || []).length ? `<section><div class="ov-h"><h2>What happens to what you hold</h2><button class="sm" data-pf="ana-sub-portfolio">Details</button></div><div class="ov-holds">${A.holdings.map((h, i) => { const r = (RV.review || []).find((x) => x.id === `H${i + 1}`) || rv.get(`H${i + 1}`), act = h.broad ? "replace" : r?.action || h.action;
+      return `<div class="ov-hold"><div class="row"><span><b class="tick">${esc(h.ticker)}</b> <span class="mono small muted">${pct(h.weight, false, 0)}</span></span><span class="pill ${AC[act] || "neu"}">${esc(act)}</span></div>${r?.headline ? `<div class="small">${rvw(r.headline)}</div>` : ""}${r?.better ? `<div class="small"><b>Why it's better:</b> ${rvw(r.better)}</div>` : ""}${SW.get(h.ticker) ? swapCaseView(A, SW.get(h.ticker)) : ""}</div>`; }).join("")}</div></section>` : "";
+    return `<div style="display:grid;gap:18px">${hero}${A.current ? impactView(A, R.key, "ov-impact") : ""}${todo}${hold}${etfs}${opps}</div>`;
   }
   /** How each ETF was chosen: for every industry in the target, the shortlist of funds that could carry it. */
   function sleevesView(A) {
@@ -26179,7 +26358,7 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     // what it does and the full analysis first, the industry mix against the target beside the industries, what to do
     // with each holding (and why the replacement is better) after what it owns, then its macro and foreign affairs.
     const RW = A.write?.improved || A.write?.recommended || {};
-    const yours = () => { const ex = { card: cur, why: scoreWhyView(A, "current", RW), memo: curMemoView(A), holds: holdingsView(A), mix: mixS, macro: intelParts(A, "current") };
+    const yours = () => { const ex = { card: cur, why: scoreWhyView(A, "current", RW), memo: curMemoView(A), holds: holdingsView(A), mix: mixS, macro: intelParts(A, "current"), more: A.current && pfSwaps(A).list.length ? [{ id: "pf-impact", label: "What the change would do", html: impactView(A, pfSwaps(A).key, "pf-impact") }] : [] };
       return ctx.hs ? pfDash(p, ctx.hs, ctx.D, ctx.total, ctx.pos, ex) : [ex.card, ex.why, ex.memo, ex.holds, ex.mix].join(""); };
     const R = recView(A, true); if (!R || typeof R === "string") return yours() + deskView(A) + (R || "");
     // Four tabs: the old Macro & foreign affairs went into Your portfolio and New portfolio (each its own portfolio's),
@@ -26220,7 +26399,7 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     const idOf = (html, d) => (String(html || "").match(/<section [^>]*?\bid="([^"]+)"/) || [])[1] || d;
     const memo = R.memo ? (idOf(R.memo, "") ? R.memo : R.memo.replace(/^(\s*)<section /, '$1<section id="rec-memo" ')) : "";
     const item = (html, label, d) => (html ? { id: idOf(html, d), label, html } : null);
-    const ex = { lead: [item(R.head, "This mix", "rec-sum")].filter(Boolean), why: scoreWhyView(A, R.key, R.W, "rec-why"), whyId: "rec-why", memo, memoId: idOf(memo, "rec-memo"), memoLabel: "The investment memo",
+    const ex = { lead: [item(R.head, "This mix", "rec-sum"), A.current ? item(impactView(A, R.key, "rec-impact"), "What it does to your portfolio", "rec-impact") : null].filter(Boolean), why: scoreWhyView(A, R.key, R.W, "rec-why"), whyId: "rec-why", memo, memoId: idOf(memo, "rec-memo"), memoLabel: "The investment memo",
       holds: R.etf, holdsLabel: "The ETFs", holdsItem: "Each ETF and why", mix: R.ind,
       macro: [item(R.risk, "Risks", "rec-risks"), ...intelParts(A, "new")].filter(Boolean),
       more: [item(R.bond, "The bond sleeve", "rec-bonds"), item(R.imp, "What changes and why", "rec-imp"), item(R.track, "The record", "rec-track"), item(R.proj, "Where it could go", "rec-proj"), item(R.hz, "Horizons and scenarios", "rec-hz"), item(R.plan, "Putting it on", "rec-plan")].filter(Boolean) };
