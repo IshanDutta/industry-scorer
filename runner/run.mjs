@@ -149,7 +149,12 @@ async function main() {
   if (daily) {
     if (!checkpoint) { console.error(`The daily update needs the sector's last full run: pass it with --resume (the exports branch keeps it as runs/${slug(sector)}.json.gz).`); process.exit(2); }
     log(`Daily update of ${sector} (quick model ${sampler.models.quick} for triage, ${sampler.models.default} for revisions, ${sampler.mode} mode)${env.JOB_FETCH === "1" || env.JOB_WINDOWS === "1" || env.JOB_LEAN === "1" || env.JOB_BACKFILL === "1" || env.JOB_REPAIR === "1" || env.JOB_REFRESH === "1" ? "" : ", then Times like this for every window"}${env.JOB_REFRESH === "1" ? " (after a repair: the strategist's update of every repaired industry, from the completed reports)" : ""}`);
-    const onlyNames = String(env.JOB_DAILY_ONLY || "").split(";").map((x) => x.trim()).filter(Boolean);
+    // "from check: <industry>" (an industry's Update from the check button): the parts its last check named,
+    // brought up to date by edits, then the strategist's update and the calls; no rewrites. (The workflow has no room
+    // for another input, so the prefix on the industries input says it.)
+    const fromCheck = /^\s*from check:/i.test(String(env.JOB_DAILY_ONLY || ""));
+    const onlyNames = String(env.JOB_DAILY_ONLY || "").replace(/^\s*from check:\s*/i, "").split(";").map((x) => x.trim()).filter(Boolean);
+    if (fromCheck) log(`Update from the check: ${onlyNames.join(", ")} (each part the check named, edited by its analyst; then the strategist's update and the calls)`);
     if (env.JOB_REPAIR === "1" && env.JOB_REFRESH === "1") { log(`Rule books of ${sector}: every claim the fact-check removed checked again against the industry's data, its news and the regulator's own documents (Federal Register, eCFR); what still can't be sourced rewritten on the same point; new sourced facts added; all by ${sampler.models.quick}`);
       await page.evaluate(([s, c, n]) => window.__industryScorer.rulebooks(s, { concurrency: c, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), onlyNames]); }
     else if (env.JOB_REPAIR === "1") { log(`Repair of ${sector}: every industry's missing or cut-short parts written again (sections, rule books with the new fact-check, the lead analysis, the historian), by the same analysts`);
@@ -160,7 +165,7 @@ async function main() {
       await page.evaluate(([s, c, n]) => window.__industryScorer.windows(s, { concurrency: c, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), onlyNames]); }
     else if (env.JOB_LEAN === "1") { log(`The lean pass for ${sector}: every industry's lean from everything, by ${sampler.models.lead || "the lead model"}`);
       await page.evaluate(([s, c, n, m, f]) => window.__industryScorer.lean(s, { concurrency: c, missing: m, ...(f ? { force: true, tier: "lead" } : {}), ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), onlyNames, env.JOB_LEAN_MISSING === "1", env.JOB_LEAN_MISSING !== "1"]); }
-    else await page.evaluate(([s, c, b, n, r, a]) => window.__industryScorer.daily(s, { concurrency: c, backfill: b, refresh: r, asked: a, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), env.JOB_BACKFILL === "1", onlyNames, env.JOB_REFRESH === "1", env.JOB_ASKED === "1"]);
+    else await page.evaluate(([s, c, b, n, r, a, p]) => window.__industryScorer.daily(s, { concurrency: c, backfill: b, refresh: r, asked: a && !p, patch: p, ...(n.length ? { names: n } : {}) }), [sector, Number(env.JOB_DAILY_INDUSTRIES || 4), env.JOB_BACKFILL === "1", onlyNames, env.JOB_REFRESH === "1", env.JOB_ASKED === "1", fromCheck]);
   } else await page.evaluate(([s, f, g, a]) => window.__industryScorer.start(s, { fresh: f, redoGaps: g, addNew: a }), [sector, fresh, redoGaps, addNew]);
 
   // Save a checkpoint every 20 minutes while it runs, and again if GitHub stops the job (Cancel, or the session
@@ -219,7 +224,7 @@ async function main() {
   {
     const dd = daily ? rec.daily || {} : {};
     const kind = env.JOB_FETCH === "1" ? "fetch" : env.JOB_WINDOWS === "1" ? "times" : env.JOB_REPAIR === "1" ? "repair" : env.JOB_REFRESH === "1" ? "refresh" : env.JOB_LEAN === "1" ? "calls"
-      : env.JOB_BACKFILL === "1" ? "history" : env.JOB_ASKED === "1" ? "asked" : daily ? "daily" : "sector";
+      : env.JOB_BACKFILL === "1" ? "history" : /^\s*from check:/i.test(String(env.JOB_DAILY_ONLY || "")) ? "patch" : env.JOB_ASKED === "1" ? "asked" : daily ? "daily" : "sector";
     const ledger = { v: 1, sector, kind, date: new Date().toISOString().slice(0, 10), at: new Date().toISOString(), run_id: env.GITHUB_RUN_ID || null, attempt: env.GITHUB_RUN_ATTEMPT || null,
       url: env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL || "https://github.com"}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null, trial: env.JOB_TRIAL === "1",
       usd: cost.session_usd, requests: sampler.usage.requests - sampler.requestsAtStart, mode: cost.mode, finished: !outOfTime && !sampler.fatal, stopped: sampler.fatal ? sampler.fatal.message : outOfTime ? "out of time" : null,

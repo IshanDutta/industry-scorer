@@ -147,6 +147,23 @@ the quick model (`Daily.triagePrompt`, about $0.03) names each part that needs u
 new items (D IDs). Saved as `d.review`; the page shows it in **What needs updating** (`reviewSection`, open by default
 for two days) with "Update the analysis on GitHub" under it. Nothing is rewritten by the check.
 
+## Update from the check (Lego updates)
+
+Under What needs updating, **Update these N parts on GitHub** (`indPatch`, `pfjobs/pt-<industry>`, kind "patch") follows
+the check instead of rewriting: the task runs `daily-update.yml` with industries `from check: <industry>` (the workflow
+already has GitHub's maximum of 10 inputs, so the prefix says it; run name "Update from check: <industry>", direct mode),
+`run.mjs` turns it into `daily(..., {patch: true})`, and `runDaily` takes the check's parts (`d.review.sections`) instead
+of triage. Each part (KPIs, macro, world, trade, regulation, the regulatory verdict, customers and suppliers) goes to
+`legoSections`: its analyst (default model) sees the part as it stands (`Lego.view`: long lists and maps folded to the
+items the check's reason names), the reason and `Daily.deltaText`, and returns edits (set a field, add a list item,
+remove one); `Lego.apply` keeps only edits that fit the part's shape. Today's [D#] become lasting DU IDs in the lead's
+sources (`lego: true`, kept by the daily filter). Then the usual strategist update (`Daily.updatePrompt`, with each
+part's note), the calls repair and the outlook; no repair pass, no Times like this pass, the rule books themselves aren't
+edited. `d.review.applied` records what each part became; What needs updating shows it ("Updated", "Done: ...").
+Real run (Hardware, Equipment & Parts, Dec 23 2026): 7 parts $0.39, strategist $0.55, outlook $0.10, $1.09 in all,
+9 minutes in the job; 88-100% of each part's fields kept word for word. "Rewrite the whole analysis instead" is still
+there. `runner/test/check-browser.mjs <parts.json>` tests both states with a real result.
+
 ## The Admin tab and the daily-check trial
 
 The **Admin** tab (`renderAdmin`, `adm*` functions in `page.src.html`, tab 7) shows what the GitHub jobs cost and what the

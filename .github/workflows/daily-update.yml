@@ -44,7 +44,7 @@ on:
         required: false
         default: ""
       industries:
-        description: "Only these industries, separated by semicolons, each with the full update (* = every industry of the sector, each with the full update; empty = the ordinary daily update)"
+        description: "Only these industries, separated by semicolons, each with the full update (* = every industry of the sector, each with the full update; 'from check: <industry>' = only the parts its last check named, edited; empty = the ordinary daily update)"
         required: false
         default: ""
       backfill:
@@ -85,8 +85,6 @@ jobs:
       trial: ${{ steps.p.outputs.trial }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -119,7 +117,8 @@ jobs:
           # Every sector in the exports branch with at least one finished industry (a sector still adding industries,
           # or stopped part-way, updates the industries it has finished).
           mkdir -p exp/runs
-          bash runner/tools/exports.sh runs exp # only the latest save, and only ONLY's file when it names one sector
+          # Every sector's latest file (no history): each sector's share of the month and its spending stop depend on all of them.
+          bash runner/tools/exports.sh get-dir runs exp/runs
           echo "sectors=$(node runner/daily-plan.mjs exp)" >> "$GITHUB_OUTPUT"
       - name: Tell the status page an update has started
         if: steps.p.outputs.sectors != '[]'
@@ -144,8 +143,6 @@ jobs:
       SECTOR: ${{ matrix.sector }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -202,7 +199,8 @@ jobs:
           JOB_ASKED: ${{ inputs.industries && !(inputs.backfill || inputs.lean || inputs.lean_missing || inputs.windows || inputs.repair || inputs.refresh) && '1' || '' }}
           # Sections rewritten for the news (set the variable to claude-opus-5-5 for full quality, about twice the cost).
           CLAUDE_MODEL_COMPLEX: ${{ vars.CLAUDE_MODEL_DAILY_COMPLEX || 'claude-sonnet-5-5' }}
-          CLAUDE_MODE: ${{ inputs.windows && 'direct' || 'batch' }}
+          # Times like this and Update from the check are waited on: no batch wait.
+          CLAUDE_MODE: ${{ (inputs.windows || startsWith(inputs.industries, 'from check:')) && 'direct' || 'batch' }}
           # Overnight nobody is waiting: give a slow batch two and a half hours at half price before paying full price.
           CLAUDE_STRAGGLER_MIN: "150"
           # The lead model's daily update thinks at medium effort (about half the output of its default).
