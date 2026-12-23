@@ -17,10 +17,13 @@ const id = keys[0].replace(/^pfparts\//, "").replace(/\.\d+$/, "");
 const res = JSON.parse(zlib.gunzipSync(Buffer.from(keys.map((k) => parts[k].data).join(""), "base64")).toString());
 const rk = Object.keys(res.records).find((k) => k.startsWith("run:")); let rec = res.records[rk]; if (typeof rec === "string") rec = JSON.parse(rec);
 const name = rec.name, sector = res.sector;
-// What this browser had: the same industry without the check, saved after GitHub's copy.
-const local = JSON.parse(JSON.stringify(rec)); delete local.industry.review; local.saved_at = new Date(Date.now() + 60000).toISOString();
-const job = { state: "done", kind: "check", industry: name, sector, path: "db:pfparts/" + id, parts: keys.length, requested_at: new Date(Date.now() - 6e5).toISOString(),
-  started_at: new Date(Date.now() - 5e5).toISOString(), done_at: new Date().toISOString(), result: "Checked on GitHub" };
+const patch = id.startsWith("pt-"), applied = rec.industry.review?.applied;
+// What this browser had: the same industry without the check (for an update from the check: with the check, before
+// the update), saved after GitHub's copy.
+const local = JSON.parse(JSON.stringify(rec)); local.saved_at = new Date(Date.now() + 60000).toISOString();
+if (patch) { delete local.industry.review.applied; if (local.agent) { local.agent.daily_at = "2026-12-01T00:00:00Z"; local.agent.run_at = "2026-11-01T00:00:00Z"; } } else delete local.industry.review;
+const job = { state: "done", kind: patch ? "patch" : "check", industry: name, sector, path: "db:pfparts/" + id, parts: keys.length, requested_at: new Date(Date.now() - 6e5).toISOString(),
+  started_at: new Date(Date.now() - 5e5).toISOString(), done_at: new Date().toISOString(), result: patch ? "Updated on GitHub" : "Checked on GitHub" };
 const store = { ...parts, ["pfjobs/" + id]: job };
 const brain = `
 (function () {
@@ -67,13 +70,23 @@ const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"} ${m}`); if (!c) proce
   const txt = (await pg.textContent("#review").catch(() => "")) || "";
   const n = (rec.industry.review.sections || []).length;
   ok(n > 0 && (rec.industry.review.sections || []).every((s) => txt.includes(s.key === "thesis" ? "The big picture" : s.label)), `every part the check named is listed (${n})`);
-  ok(/Needs updating/.test(txt), "parts are marked Needs updating / Worth updating");
+  ok(applied ? /Updated/.test(txt) : /Needs updating/.test(txt), applied ? "parts are marked Updated" : "parts are marked Needs updating / Worth updating");
   const links = await pg.$$eval("#review a", (a) => a.length); ok(links > 5, `news links (${links})`);
-  const notice = await pg.evaluate(() => document.body.innerText.includes("was checked on GitHub")); ok(notice, "the page says it was checked on GitHub");
+  const notice = await pg.evaluate((p) => document.body.innerText.includes(p ? "was updated from its check on GitHub" : "was checked on GitHub"), patch); ok(notice, patch ? "the page says it was updated from its check" : "the page says it was checked on GitHub");
+  if (applied) {
+    ok(/Updated from this check/.test(txt), "What needs updating says it was updated from this check");
+    const doneN = (txt.match(/Done/g) || []).length; ok(doneN >= applied.parts.filter((p) => p.ok).length, `every updated part says what it became (${doneN})`);
+    ok(!(await pg.$("#review [data-ind-patch]")), "no button to update the same parts again");
+    ok(!/Calls moved: [^.]*(\w+) → \1/.test(txt), "a call that kept its direction isn't shown as moved");
+  } else {
+    const b1 = await pg.$("#review [data-ind-patch]"), b2 = await pg.$("#review [data-ind-update]");
+    ok(!!b1 && /Update these \d+ parts on GitHub/.test((await b1.textContent()) || ""), "the main button updates the parts the check named: " + ((await b1?.textContent()) || "").trim());
+    ok(!!b2 && /Rewrite the whole analysis instead/.test((await b2.textContent()) || ""), "the full rewrite is still offered, second");
+  }
   const over = await pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); ok(over <= 1, `nothing wider than the phone (${over}px)`);
   await pg.evaluate(() => document.querySelector("#review")?.scrollIntoView()); await pg.waitForTimeout(300);
-  await pg.screenshot({ path: join(OUT, "check-review.png") });
-  const el = await pg.$("#review"); if (el) await el.screenshot({ path: join(OUT, "check-review-full.png") });
+  await pg.screenshot({ path: join(OUT, `${patch ? "patch" : "check"}-review.png`) });
+  const el = await pg.$("#review"); if (el) await el.screenshot({ path: join(OUT, `${patch ? "patch" : "check"}-review-full.png`) });
   ok(!errs.length, "no errors" + (errs.length ? ": " + errs.slice(0, 3).join(" | ") : ""));
   await b.close();
 })();

@@ -143,7 +143,7 @@ Reply with ONLY this JSON:
 {"edits": [{"op": "set", "path": "a field's path", "value": "its new full value, same type as now", "why": "what changed, cited"},
   {"op": "add", "path": "a list's path", "value": {"same keys as the list's other items": "..."}, "why": "..."},
   {"op": "remove", "path": "a list item's path, e.g. risks[3]", "why": "..."}],
- "note": "1-2 sentences for the reader: what changed in this part and why, cited"}
+ "note": "1-2 sentences for the reader, in plain words: what changed in this part and why, cited (don't talk about IDs or sources missing)"}
 If nothing here really changes this part, reply {"edits": [], "note": "why it still holds"}.`;
   }
 

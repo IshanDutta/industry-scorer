@@ -85,8 +85,6 @@ jobs:
       trial: ${{ steps.p.outputs.trial }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -119,7 +117,8 @@ jobs:
           # Every sector in the exports branch with at least one finished industry (a sector still adding industries,
           # or stopped part-way, updates the industries it has finished).
           mkdir -p exp/runs
-          bash runner/tools/exports.sh runs exp # only the latest save, and only ONLY's file when it names one sector
+          # Every sector's latest file (no history): each sector's share of the month and its spending stop depend on all of them.
+          bash runner/tools/exports.sh get-dir runs exp/runs
           echo "sectors=$(node runner/daily-plan.mjs exp)" >> "$GITHUB_OUTPUT"
       - name: Tell the status page an update has started
         if: steps.p.outputs.sectors != '[]'
@@ -144,8 +143,6 @@ jobs:
       SECTOR: ${{ matrix.sector }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22

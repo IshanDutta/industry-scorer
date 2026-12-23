@@ -3506,7 +3506,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       try {
         const out = await call(Lego.prompt({ name, label: sct.label, view: v.json, why, items, today: today(), extra }), "default", `Update from the check (${sct.label}): ${name}`);
         const a = Lego.apply(doc.result, out?.edits, { cite, folded: v.folded });
-        const note = cite(String(out?.note || "")).slice(0, 900);
+        const note = cite(String(out?.note || "")).replace(/\s*\(?\b(?:has )?no D#[^.;)]*\)?/gi, "").replace(/\bD#\s*/g, "").replace(/\s+([.,;:])/g, "$1").slice(0, 900);
         if (a.applied.length) { doc.result = a.result; doc.patched = [{ date: today(), why: sct.why, note, edits: a.applied.length }, ...(doc.patched || [])].slice(0, 10); }
         doc.daily = { date: today(), why: sct.why, note, edits: a.applied.length, by: "check" };
         sct.ok = true; sct.note = note || (a.applied.length ? "" : "still holds"); sct.edits = a.applied.length; sct.rejected = a.rejected.length;
@@ -3764,7 +3764,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           if (patch && S.industries[sl]?.review) { const r3 = S.agents[sl]?.result, d3 = r3?.daily || {};
             S.industries[sl].review = { ...S.industries[sl].review, applied: { date: today(), at: new Date().toISOString(),
               parts: sections.map((sct) => ({ key: sct.key, label: sct.label, ok: sct.ok !== false, note: sct.note || "", edits: sct.edits || 0, ...(sct.error ? { error: String(sct.error).slice(0, 200) } : {}) })),
-              headline: d3.headline || "", analysis: d3.analysis || [], calls: Object.entries(d3.horizons || {}).filter(([h, hv]) => h !== "_scenarios" && hv?.status === "revised").map(([h, hv]) => ({ h, from: hv.from?.call || "", to: hv.to?.call || "" })),
+              headline: d3.headline || "", analysis: d3.analysis || [], calls: Object.entries(d3.horizons || {}).filter(([h, hv]) => h !== "_scenarios" && hv?.status === "revised").map(([h, hv]) => ({ h, from: hv.from?.call || "", to: hv.to?.call || "", moved: (hv.from?.call || "") !== (hv.to?.call || "") })),
               rethink: r3?.rethink?.date === today() ? r3.rethink : null } }; }
           await doFlush(name);
           (changed ? dr.revised : dr.quiet).push(name);
@@ -7036,7 +7036,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const IMP = { high: ["Needs updating", "neg"], medium: ["Worth updating", "warn"], low: ["Minor", "neu"] };
     const pc1 = (x) => (isNum(num(x)) ? `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}%` : "n/a");
     const head = `<div class="small muted">Checked ${esc(ago(r.at || r.date))} · since the analysis (${esc(fmtShort(r.since))}): the industry ${pc1(r.move)} against the S&P 500's ${pc1(r.spy)}; ${r.counts?.news || 0} new company headlines, ${r.counts?.world || 0} world headlines, ${r.counts?.filings || 0} 8-K filings</div>`;
-    const calls = `<div class="notice ${r.material ? "warn" : "info"}"><span><b>${r.material ? `The calls may need revisiting${r.horizons?.length ? ` (${r.horizons.map(esc).join(", ")})` : ""}` : "Nothing here changes the calls"}.</b> ${cite(r.why)}</span></div>`;
+    const calls = `<div class="notice ${r.material && !r.applied ? "warn" : "info"}"><span>${r.applied ? "<b>The check said:</b> " : ""}<b>${r.material ? `The calls may need revisiting${r.horizons?.length ? ` (${r.horizons.map(esc).join(", ")})` : ""}` : "Nothing here changes the calls"}.</b> ${cite(r.why)}</span></div>`;
     // After Update from the check: what each part became.
     const ap = r.applied, done = Object.fromEntries((ap?.parts || []).map((p) => [p.key, p]));
     const doneLine = (x) => { if (!ap) return ""; if (x.key === "thesis") return `<div class="small review-done"><b>Done:</b> ${ap.analysis?.length ? `the strategist updated ${esc(ap.analysis.join(", "))}` : "the strategist checked the thesis, scenarios and calls"}${ap.rethink && ap.rethink.same === false ? `; it would now write the story differently (${cite(ap.rethink.why)})` : ""}.</div>`;
@@ -7052,7 +7052,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const mac = (r.macro || []).length ? `<details class="inner"><summary class="small"><b>Macro moves since the analysis (${r.macro.length})</b></summary><ul class="today-list">${r.macro.map((m) => `<li><b>${esc(m.label)}</b> ${esc(String(m.prev))}${esc(m.unit || "")} → <b>${esc(String(m.value))}${esc(m.unit || "")}</b>${m.relevance ? ` <span class="small muted">(${esc(m.relevance)} relevance)</span>` : ""}</li>`).join("")}</ul></details>` : "";
     const news = (r.items || []).length ? `<details class="inner"><summary class="small"><b>What's new since the analysis (${r.items.length})</b></summary><ul class="today-list">${r.items.map((i) => `<li><div class="t"><span class="mono muted">${esc(i.id)}</span> ${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>` : esc(i.title)}</div><div class="small muted">${esc([i.source, fmtShort(i.date)].filter(Boolean).join(" · "))}</div></li>`).join("")}</ul></details>` : "";
     const n = (r.sections || []).length, off = indJob(d.name) || ptJob(d.name) || busy() || !S.mcp ? "disabled" : "";
-    const apHead = ap ? `<div class="notice ok"><span><b>Updated from this check ${esc(ago(ap.at || ap.date))}.</b> ${ap.headline ? cite(ap.headline) + " " : ""}${(ap.calls || []).length ? `Calls moved: ${ap.calls.map((c) => `${esc(c.h)} ${esc(Outlook.label(c.from))} → <b>${esc(Outlook.label(c.to))}</b>`).join(" · ")}.` : "The calls stand."}</span></div>` : "";
+    const apHead = ap ? `<div class="notice ok"><span><b>Updated from this check ${esc(ago(ap.at || ap.date))}.</b> ${ap.headline ? cite(ap.headline) + " " : ""}${(() => { const mv = (ap.calls || []).filter((c) => c.from !== c.to), adj = (ap.calls || []).filter((c) => c.from === c.to);
+      return (mv.length ? `Calls moved: ${mv.map((c) => `${esc(c.h)} ${esc(Outlook.label(c.from))} → <b>${esc(Outlook.label(c.to))}</b>`).join(" · ")}.` : "No call changed direction.") + (adj.length ? ` ${esc(adj.map((c) => c.h).join(", "))}: same call, range or conviction adjusted.` : ""); })()}</span></div>` : "";
     const act = n && PF_TRIGGER && !JOB ? (ap ? `<div class="actions"><span class="small muted">Done. Press Check for updates again to see what's new since.</span></div>`
       : `<div class="actions"><button class="primary" data-ind-patch="${esc(d.name)}" ${off}>${ptJob(d.name) ? "Updating these parts…" : `Update ${n === 1 ? "this part" : `these ${n} parts`} on GitHub`}</button><span class="small muted">Each part's analyst edits it with what's new, keeping what still holds; then the thesis, scenarios and calls are brought up to date (about $${ptCost(n).toFixed(2)}, 10-15 minutes).</span></div>
         <div class="actions"><button data-ind-update="${esc(d.name)}" ${off}>Rewrite the whole analysis instead</button><span class="small muted">Every part written again from scratch (about $2.75, 20-40 minutes).</span></div>`) : "";
@@ -10484,7 +10485,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   const ptJob = (name) => { const x = S.ghJobs?.[ptJobId(name)], age = Date.now() - Date.parse(x?.started_at || x?.requested_at || 0);
     return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 3 * 3600000)) ? x : null; };
   // About what it costs: the strategist's update and the calls, plus a few cents a part (measured on a real run).
-  const ptCost = (n) => Math.round((0.45 + 0.07 * n) * 10) / 10;
+  // Hardware, Equipment & Parts, Dec 23 2026: 7 parts $0.39, the strategist $0.55, the outlook $0.10, the rest $0.05 = $1.09.
+  const ptCost = (n) => Math.round((0.7 + 0.055 * n) * 10) / 10;
   async function indPatch(name) {
     const d = S.industries[slug(name)] || {}, sector = d.sector || S.restored?.sector || S.agents[slug(name)]?.sector || null;
     if (!sector) { S.notices = [{ kind: "err", text: `Couldn't tell which sector ${name} is in, so it can't be updated on GitHub yet.` }]; renderAll(); return; }
@@ -10511,7 +10513,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   }
   function ckBtn(d) {
     if (JOB || !PF_TRIGGER) return "";
-    ckWatch(d.name);
+    ckWatch(d.name); ptWatch(d.name);
     const x = ckJob(d.name), m = x ? Math.max(0, Math.round((Date.now() - Date.parse(x.started_at || x.requested_at)) / 60000)) : 0;
     return `<button class="${d.review?.date ? "" : "primary"}" data-ind-check="${esc(d.name)}" ${x || busy() || !S.mcp ? "disabled" : ""} title="On GitHub: every number brought up to date, the news, filings and macro since the analysis read, and which parts need updating and why (one quick Claude call, a few cents). Nothing is rewritten.">${x ? `Checking${m ? ` · ${m} min` : "…"}` : "Check for updates"}</button>`;
   }
