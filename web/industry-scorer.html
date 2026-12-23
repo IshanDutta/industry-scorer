@@ -416,7 +416,10 @@ a.cite { cursor: pointer; } a.cite:hover { text-decoration: underline; }
 @keyframes pfspin { to { transform: rotate(360deg); } }
 .pf-report { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
 .pf-report-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: center; }
-.pf-subgrades { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 10px; }
+.pf-subgrades { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 10px; align-items: start; grid-auto-flow: row dense; }
+/* A grade whose numbers are open takes the whole row: its table needs more room than a quarter of the page. */
+.pf-subgrades > .pf-sub { min-width: 0; } .pf-subgrades > .pf-sub:has(> details[open]) { grid-column: 1 / -1; }
+.pf-sub details .tbl-wrap { max-width: 100%; } .pf-sub details table { width: 100%; }
 .pf-sub { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 5px; background: var(--sunk); }
 .pf-sub-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; }
 .pf-sub-top b { font: 800 14px var(--mono); padding: 1px 8px; border-radius: 6px; }
