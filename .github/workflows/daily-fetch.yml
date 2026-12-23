@@ -12,7 +12,7 @@
 # Pulling claims out of the analyses costs one quick call each; it runs only with JOB_CLAIMS=1. The updated sectors go back to the exports branch; the page's copy task brings them in.
 # It shares each sector's queue with the daily update and the repairs, so they never overwrite each other.
 name: Daily fetch
-run-name: ${{ inputs.review && format('Check {0}', inputs.industries) || inputs.sector && format('Daily fetch of {0}', inputs.sector) || 'Daily fetch (every sector)' }}
+run-name: ${{ inputs.review && inputs.industries && format('Check {0}', inputs.industries) || inputs.review && format('Check all of {0}', inputs.sector) || inputs.sector && format('Daily fetch of {0}', inputs.sector) || 'Daily fetch (every sector)' }}
 
 on:
   schedule:

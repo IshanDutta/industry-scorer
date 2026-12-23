@@ -99,6 +99,10 @@ label.check { display: inline-flex; gap: 8px; align-items: center; font-size: 13
 .notice.err { background: var(--err-bg); color: var(--err-ink); }
 .notice.info { background: var(--sunk); color: var(--ink); }
 .notice.ok { background: color-mix(in srgb, var(--pos, #3f9d6a) 14%, var(--surface)); color: var(--ink); border-left: 3px solid var(--pos, #3f9d6a); }
+.sec-ck { display: grid; gap: 8px; } .sec-ck-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sec-ck-list li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; } .sec-ck-list li.need { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.sec-ck-list label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; } .sec-ck-list label input { margin-top: 3px; flex: none; } .sec-ck-list .t { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sec-ck-list li > .small { margin: 4px 0 0 24px; }
 .review-done { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); } .review-done.err { color: var(--err-ink); }
 .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; flex-basis: 100%; }
 .progress > i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
@@ -18168,6 +18172,8 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     doc.credit = jsonSafe(Plan.credit({ cmdi, hyg: bench.factors?.credit ? { closes: bench.factors.credit.values } : null, ief: hraw.ief, companies: doc.constituents }));
     // The analysis's claims (claims.js) carry over a refresh; the next daily check pulls them out again if the analysis changed.
     const keptClaims = S.industries[slug(name)]?.claims; if (keptClaims) doc.claims = keptClaims;
+    // The last check for updates stays until the next check (the nightly fetch refreshes the numbers around it).
+    const keptReview = S.industries[slug(name)]?.review; if (keptReview && !doc.review) doc.review = keptReview;
     S.industries[slug(name)] = doc;
     // Score earlier calls on this industry with the prices just fetched, then the scorecard across every industry.
     await evaluateTrack(name, (sym) => prices[sym] || null, bench).catch(() => {});
@@ -19007,8 +19013,24 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     const d = S.industries[slug(name)], ag = S.agents[slug(name)]; if (!d) return null;
     const agMap = ag?.result ? { [d.name]: { overlay: ag.result.overlay, as_of: ag.as_of } } : {};
     const sc = Score.scoreIndustries([d], agMap, today(), { relative: false, sections: { [d.name]: sectionScores(name) } })[d.name];
-    return jsonSafe({ ...Sector.overviewRow(name, d, ag, sc), done: !!ag?.result, missing: missingParts(name) });
+    return jsonSafe({ ...Sector.overviewRow(name, d, ag, sc), done: !!ag?.result, missing: missingParts(name), ...(d.review?.date ? { review: reviewBrief(d.review, ag) } : {}) });
   }
+  /**
+   * What an industry's last check found, in short, for the sector's list (Check all / Update the ones that need it).
+   * edit: the parts an update from the check edits (high and medium; minor ones are left as they are, and the big
+   * picture is the strategist's). need: whether it's worth updating at all; lead: whether the strategist should be the
+   * lead model (a call may change, or a part needs updating) rather than the balanced one.
+   */
+  function reviewBrief(r, ag) {
+    if (!r?.date) return null;
+    const secs = (r.sections || []).filter((x) => Daily.SECTIONS[x.key]), edit = secs.filter((x) => x.key !== "thesis" && x.importance !== "low");
+    const high = secs.filter((x) => x.importance === "high").length, stale = !r.applied && [ag?.run_at, ag?.daily_at].some((t) => t && String(t) > String(r.at || r.date));
+    return { date: r.date, at: r.at || null, error: r.error ? String(r.error).slice(0, 160) : null, material: r.material === true, horizons: r.horizons || [], why: String(r.why || "").replace(/\s*\[[A-Z]{1,3}\d+(?:\s*,\s*[A-Z]{1,3}\d+)*\]/g, "").slice(0, 400),
+      parts: secs.map((x) => ({ key: x.key, label: x.key === "thesis" ? "The big picture" : x.label, importance: x.importance || "medium" })), edit: edit.length, high, move: r.move ?? null, spy: r.spy ?? null,
+      need: !r.error && !r.applied && !stale && (r.material === true || edit.length > 0), lead: r.material === true || high > 0, applied: r.applied ? { at: r.applied.at || r.applied.date } : null, stale };
+  }
+  /** About what an update from the check costs (Hardware, Dec 2026: parts 3-9 cents each, the lead strategist $0.55, the outlook $0.10). */
+  const ptEst = (b) => (b ? (b.lead ? 0.6 : 0.2) + 0.055 * (b.edit || 0) : 0);
 
   /**
    * The daily update of a sector (the weekly full run in between): every number refreshed by code, then only what changed
@@ -19207,7 +19229,8 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
           // The drift guard: how far the industry has gone since its last full rewrite, how many updates since, and the last rethink.
           const dft = Daily.drift(d, String(ag.run_at || "").slice(0, 10));
           const drift = dft ? { ...dft, updates: Number(res.rewrites_since_full) || 0, rethink: res.rethink || null } : { updates: Number(res.rewrites_since_full) || 0, rethink: res.rethink || null };
-          const picked = patch ? rv.sections.filter((c) => c.key !== "thesis" && Daily.SECTIONS[c.key]).map((c) => ({ key: c.key, label: Daily.SECTIONS[c.key].label, why: noD(c.why), importance: c.importance || "medium", by: "check", ...(c.regulators?.length ? { regulators: c.regulators } : {}) }))
+          // Minor parts are left as they are (a few cents each, and nothing an investor would act on).
+          const picked = patch ? rv.sections.filter((c) => c.key !== "thesis" && Daily.SECTIONS[c.key] && c.importance !== "low").map((c) => ({ key: c.key, label: Daily.SECTIONS[c.key].label, why: noD(c.why), importance: c.importance || "medium", by: "check", ...(c.regulators?.length ? { regulators: c.regulators } : {}) }))
             : backfill || refresh ? [] : Daily.pickSections(tri, x, { pending: res.daily_pending || [], drift }, today());
           // The cool-down: a full rewrite the news alone asks for waits a week after the last one (the update patches the story meanwhile).
           const lastFull = [String(res.sections_rewritten?.thesis || ""), String(ag.run_at || "").slice(0, 10)].sort().pop();
@@ -19215,7 +19238,9 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
           for (const c of cd.cooled) (dr.cooled ||= []).push({ industry: name, section: c.label, why: c.why, last: c.last, until: c.until });
           const kpiRedo = !backfill && !refresh && !patch && kpiCut(rep(name, "kpi")?.result), chainRedo = !backfill && !refresh && !patch && chainBroken(rep(name, "chain")?.result);
           const l0 = res.outlook, lAge = l0?.date ? (Date.parse(today()) - Date.parse(l0.date)) / 864e5 : Infinity;
-          const st = backfill || asked || patch ? 2 : Daily.strength(x, tri, shock);
+          // Update from the check: the lead strategist when a call may change or a part needs updating; the balanced
+          // model when only "worth updating" parts changed; nothing at all when the check found nothing to update.
+          const st = backfill || asked ? 2 : patch ? (rv.material === true || picked.some((c) => c.importance === "high") ? 2 : picked.length ? 1 : 0) : Daily.strength(x, tri, shock);
           // Looked: the analysis or an earlier daily look has already read the last session (a weekend then brings nothing new).
           const looked = !(x.days > 0) || (res.daily_history || []).some((h) => String(h?.as_of || "") >= String(x.to || ""));
           day[name] = { x, tri, cands, drift, looked, runAt: ag.run_at || "", bodies: bodies.length, strength: st, score: (isNum(x.z) ? Math.abs(x.z) * 10 : 0) + x.triggers.length + (tri?.material ? 5 : 0),
@@ -19337,7 +19362,8 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
             // or rethought today, or it's a week old, provisional or missing.
             const callMoved = Object.entries(r3?.horizons || {}).some(([h, hv]) => v.calls0?.[h] && hv?.call && hv.call !== v.calls0[h]);
             const moved = !!whole || callMoved || r3?.rethink?.date === today();
-            if (r3 && (asked || !l0 || l0.provisional || age >= 7 || (moved && age >= 1))) {
+            // After an update from the check, only when a call moved (or there's none yet): the outlook is the calls' write-up.
+            if (r3 && (patch ? moved || !l0 || l0.provisional : asked || !l0 || l0.provisional || age >= 7 || (moved && age >= 1))) {
               const l = await runLean(name, { call: (p) => call(p, "complex", `The outlook: ${name}`) }).catch((e) => { if (FATAL.has(e?.code) || STOP_CODES.has(e?.code)) throw e; return null; });
               if (l) { dr.leans = (dr.leans || 0) + 1; if (Outlook.flipped(l0, l)) (dr.flips ||= []).push(`${name}: 12M ${l0.calls['12M'].call} to ${l.calls['12M'].call}`); } } }
           try { (dr.rows ||= {})[name] = overviewFor(name); } catch {}
@@ -19346,7 +19372,8 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
             S.industries[sl].review = { ...S.industries[sl].review, applied: { date: today(), at: new Date().toISOString(),
               parts: sections.map((sct) => ({ key: sct.key, label: sct.label, ok: sct.ok !== false, note: sct.note || "", edits: sct.edits || 0, ...(sct.error ? { error: String(sct.error).slice(0, 200) } : {}) })),
               headline: d3.headline || "", analysis: d3.analysis || [], calls: Object.entries(d3.horizons || {}).filter(([h, hv]) => h !== "_scenarios" && hv?.status === "revised").map(([h, hv]) => ({ h, from: hv.from?.call || "", to: hv.to?.call || "", moved: (hv.from?.call || "") !== (hv.to?.call || "") })),
-              rethink: r3?.rethink?.date === today() ? r3.rethink : null } }; }
+              rethink: r3?.rethink?.date === today() ? r3.rethink : null } };
+            try { (dr.rows ||= {})[name] = overviewFor(name); } catch {} }
           await doFlush(name);
           (changed ? dr.revised : dr.quiet).push(name);
           for (const sct of sections) (sct.ok ? dr.sections : dr.sectionsFailed).push(`${name}: ${sct.label}`);
@@ -19541,7 +19568,8 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
           try { await claimsStep(name, d, pack, claimsDay); } catch (e) { if (FATAL.has(e?.code)) throw e; claimsDay.failed.push(`${name}: ${String(e?.message || e).slice(0, 100)}`); }
           // The sector overview's row (scores, calls, valuation, returns) from today's numbers.
           try { (dr.rows ||= {})[name] = overviewFor(name); } catch {}
-          if (review) try { await reviewStep(name, d, snap, cur); } catch (e) { if (FATAL.has(e?.code)) throw e; d.review = jsonSafe({ date: today(), at: new Date().toISOString(), error: String(e?.message || e?.code || e).slice(0, 200) }); }
+          if (review) { try { await reviewStep(name, d, snap, cur); } catch (e) { if (FATAL.has(e?.code)) throw e; d.review = jsonSafe({ date: today(), at: new Date().toISOString(), error: String(e?.message || e?.code || e).slice(0, 200) }); }
+            try { dr.rows[name] = overviewFor(name); } catch {} } // the row carries the check's summary (the sector's list)
           for (const k of Object.keys(totals)) totals[k] += d.today.counts[k] || 0;
           if (d.today.signals.length) signalled.push(name);
           await doFlush(name); dr.done.push(name);
@@ -22621,7 +22649,7 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     // After Update from the check: what each part became.
     const ap = r.applied, done = Object.fromEntries((ap?.parts || []).map((p) => [p.key, p]));
     const doneLine = (x) => { if (!ap) return ""; if (x.key === "thesis") return `<div class="small review-done"><b>Done:</b> ${ap.analysis?.length ? `the strategist updated ${esc(ap.analysis.join(", "))}` : "the strategist checked the thesis, scenarios and calls"}${ap.rethink && ap.rethink.same === false ? `; it would now write the story differently (${cite(ap.rethink.why)})` : ""}.</div>`;
-      const p = done[x.key]; if (!p) return "";
+      const p = done[x.key]; if (!p) return x.importance === "low" ? `<div class="small review-done muted">Left as it is (minor).</div>` : "";
       return p.ok ? `<div class="small review-done"><b>Done${p.edits ? ` (${p.edits} edit${p.edits === 1 ? "" : "s"})` : ""}:</b> ${p.note && p.note !== "still holds" ? cite(p.note) : "its analyst found it still holds"}</div>` : `<div class="small review-done err"><b>Not updated:</b> ${esc(p.error || "the analyst didn't answer")}</div>`; };
     const upd = (x) => ap && (done[x.key]?.ok || x.key === "thesis");
     const parts = (r.sections || []).length ? `<ul class="hold-list">${r.sections.map((x) => { const [t, k] = upd(x) ? ["Updated", "pos"] : IMP[x.importance] || IMP.medium;
@@ -22632,11 +22660,15 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     const cur = (r.current || []).length ? `<div class="small"><b>Still current:</b> ${r.current.map((x) => `<span class="pill pos">${esc(x.label)}</span>`).join(" ")}</div>` : "";
     const mac = (r.macro || []).length ? `<details class="inner"><summary class="small"><b>Macro moves since the analysis (${r.macro.length})</b></summary><ul class="today-list">${r.macro.map((m) => `<li><b>${esc(m.label)}</b> ${esc(String(m.prev))}${esc(m.unit || "")} → <b>${esc(String(m.value))}${esc(m.unit || "")}</b>${m.relevance ? ` <span class="small muted">(${esc(m.relevance)} relevance)</span>` : ""}</li>`).join("")}</ul></details>` : "";
     const news = (r.items || []).length ? `<details class="inner"><summary class="small"><b>What's new since the analysis (${r.items.length})</b></summary><ul class="today-list">${r.items.map((i) => `<li><div class="t"><span class="mono muted">${esc(i.id)}</span> ${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>` : esc(i.title)}</div><div class="small muted">${esc([i.source, fmtShort(i.date)].filter(Boolean).join(" · "))}</div></li>`).join("")}</ul></details>` : "";
-    const n = (r.sections || []).length, off = indJob(d.name) || ptJob(d.name) || busy() || !S.mcp ? "disabled" : "";
-    const apHead = ap ? `<div class="notice ok"><span><b>Updated from this check ${esc(ago(ap.at || ap.date))}.</b> ${ap.headline ? cite(ap.headline) + " " : ""}${(() => { const mv = (ap.calls || []).filter((c) => c.from !== c.to), adj = (ap.calls || []).filter((c) => c.from === c.to);
+    const br = reviewBrief(r, S.agents[slug(d.name)]), n = br?.edit || 0, minor = (r.sections || []).filter((x) => x.importance === "low" && x.key !== "thesis").length;
+    const off = indJob(d.name) || ptJob(d.name) || busy() || !S.mcp ? "disabled" : "";
+    const apHead = br?.stale ? `<div class="notice info"><span><b>The analysis was updated after this check.</b> Press Check for updates to see what's new since.</span></div>`
+      : ap && !(ap.parts || []).length && !(ap.analysis || []).length ? `<div class="notice ok"><span><b>Nothing here needed updating</b> (${esc(ago(ap.at || ap.date))}): the check's parts were all minor, so the analysis was left as it is.</span></div>`
+      : ap ? `<div class="notice ok"><span><b>Updated from this check ${esc(ago(ap.at || ap.date))}.</b> ${ap.headline ? cite(ap.headline) + " " : ""}${(() => { const mv = (ap.calls || []).filter((c) => c.from !== c.to), adj = (ap.calls || []).filter((c) => c.from === c.to);
       return (mv.length ? `Calls moved: ${mv.map((c) => `${esc(c.h)} ${esc(Outlook.label(c.from))} → <b>${esc(Outlook.label(c.to))}</b>`).join(" · ")}.` : "No call changed direction.") + (adj.length ? ` ${esc(adj.map((c) => c.h).join(", "))}: same call, range or conviction adjusted.` : ""); })()}</span></div>` : "";
-    const act = n && PF_TRIGGER && !JOB ? (ap ? `<div class="actions"><span class="small muted">Done. Press Check for updates again to see what's new since.</span></div>`
-      : `<div class="actions"><button class="primary" data-ind-patch="${esc(d.name)}" ${off}>${ptJob(d.name) ? "Updating these parts…" : `Update ${n === 1 ? "this part" : `these ${n} parts`} on GitHub`}</button><span class="small muted">Each part's analyst edits it with what's new, keeping what still holds; then the thesis, scenarios and calls are brought up to date (about $${ptCost(n).toFixed(2)}, 10-15 minutes).</span></div>
+    const act = (r.sections || []).length && PF_TRIGGER && !JOB ? (ap || br?.stale ? `<div class="actions"><span class="small muted">${ap ? "Done. " : ""}Press Check for updates again to see what's new since.</span></div>`
+      : !br?.need ? `<div class="actions"><span class="small muted">Only minor parts: nothing worth updating yet.</span><button data-ind-update="${esc(d.name)}" ${off}>Rewrite the whole analysis anyway</button></div>`
+      : `<div class="actions"><button class="primary" data-ind-patch="${esc(d.name)}" ${off}>${ptJob(d.name) ? "Updating these parts…" : n ? `Update ${n === 1 ? "this part" : `these ${n} parts`} on GitHub` : "Update the calls on GitHub"}</button><span class="small muted">${n ? "Each part's analyst edits it with what's new, keeping what still holds; then" : "The check says a call may change:"} the thesis, scenarios and calls are brought up to date${minor ? ` (${minor} minor part${minor === 1 ? "" : "s"} left as ${minor === 1 ? "it is" : "they are"})` : ""}. About $${ptEst(br).toFixed(2)}, 10-15 minutes.</span></div>
         <div class="actions"><button data-ind-update="${esc(d.name)}" ${off}>Rewrite the whole analysis instead</button><span class="small muted">Every part written again from scratch (about $2.75, 20-40 minutes).</span></div>`) : "";
     return `<section class="panel" id="review"${fresh ? ' data-fold-default="open"' : ""}><div class="panel-head"><h2>What needs updating</h2></div>${head}${apHead}${calls}
       ${(r.sections || []).length ? `<h3>${r.sections.length} part${r.sections.length === 1 ? "" : "s"} to update</h3>` : ""}${parts}${moved}${sig}${cur}${mac}${news}
@@ -26081,8 +26113,6 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
   const ptJob = (name) => { const x = S.ghJobs?.[ptJobId(name)], age = Date.now() - Date.parse(x?.started_at || x?.requested_at || 0);
     return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 3 * 3600000)) ? x : null; };
   // About what it costs: the strategist's update and the calls, plus a few cents a part (measured on a real run).
-  // Hardware, Equipment & Parts, Dec 23 2026: 7 parts $0.39, the strategist $0.55, the outlook $0.10, the rest $0.05 = $1.09.
-  const ptCost = (n) => Math.round((0.7 + 0.055 * n) * 10) / 10;
   async function indPatch(name) {
     const d = S.industries[slug(name)] || {}, sector = d.sector || S.restored?.sector || S.agents[slug(name)]?.sector || null;
     if (!sector) { S.notices = [{ kind: "err", text: `Couldn't tell which sector ${name} is in, so it can't be updated on GitHub yet.` }]; renderAll(); return; }
@@ -26149,7 +26179,7 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < 6.5 * 3600000)) ? x : null; };
   const secPulledKey = (id) => "ams.secPulled." + id;
   async function secUpdate(sec) {
-    if (secJob(sec)) return;
+    if (secJob(sec) || skJob(sec) || spJob(sec)) return;
     if (S.secConfirm !== sec) { S.secConfirm = sec; renderPicker(); return; } // the first tap asks to confirm (it spends real money)
     S.secConfirm = null;
     if (!(await ghCan())) { S.notices = [{ kind: "err", text: "Updating on GitHub needs this page open in Claude, with Claude Code Remote allowed for it." }]; renderAll(); return; }
@@ -26181,6 +26211,87 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     if (S.secPullTimer) return;
     S.secPullTimer = setInterval(() => { if (busy() || S.pulling || syncPending()) return; clearInterval(S.secPullTimer); S.secPullTimer = null; updateFromGithub(); }, 30000);
   }
+  // ============================================================= A whole sector: check all, then update the ones that need it
+  /**
+   * Check all writes pfjobs/sk-<sector> (kind "seccheck"): the task runs daily-fetch.yml for the sector with
+   * review=true (run "Check all of <sector>"), so every industry gets the free refresh and the quick model's read of
+   * what needs updating (about 3 cents an industry). Update the ones that need it writes pfjobs/sp-<sector> (kind
+   * "secpatch", industries: the ticked names): one daily-update.yml run with industries "from check: a; b; c", several
+   * industries at once. Both bring the sector in when done (secPullSoon), like a sector update.
+   */
+  const skJobId = (sec) => "sk-" + fileSlug(sec).slice(0, 61), spJobId = (sec) => "sp-" + fileSlug(sec).slice(0, 61);
+  const ghLive = (id, hours) => { const x = S.ghJobs?.[id], age = Date.now() - Date.parse(x?.started_at || x?.requested_at || 0);
+    return x && ((x.state === "queued" && age < 20 * 60000) || (x.state === "running" && age < hours * 3600000)) ? x : null; };
+  const skJob = (sec) => ghLive(skJobId(sec), 2), spJob = (sec) => ghLive(spJobId(sec), 4);
+  async function secAsk(sec, kind, id, extra) {
+    if (!(await ghCan())) { S.notices = [{ kind: "err", text: "This needs the page open in Claude, with Claude Code Remote allowed for it." }]; renderAll(); return; }
+    const db = await outlookDb(), at = new Date().toISOString();
+    const req = { id, kind, sector: sec, file: `runs/${fileSlug(sec)}.json.gz`, requested_at: at, ...extra };
+    const doc = { state: "queued", kind, sector: sec, request: JSON.stringify(req), requested_at: at, started_at: null, done_at: null, result: null, path: null, run_url: null };
+    (S.ghJobs ||= {})[id] = doc; renderPicker();
+    try { await db.doc("pfjobs/" + id).set(doc); secWatchId(id); ghTimer();
+      await S.mcp.callTool(PF_SERVER, "fire_trigger", { trigger_id: PF_TRIGGER, text: "ANALYZE " + id }, { cache: false }); }
+    catch (e) { const c = e?.code, why = c === "not_granted" || c === "declined" ? "this page isn't allowed to use Claude Code Remote: allow it when asked, then press it again" : e?.message || c || String(e);
+      S.ghJobs[id] = { ...doc, state: "failed", result: `Couldn't start it on GitHub (${why}).`, done_at: new Date().toISOString() };
+      await db.doc("pfjobs/" + id).set(S.ghJobs[id]).catch(() => {}); }
+    renderPicker();
+  }
+  function secCheck(sec) { if (skJob(sec) || spJob(sec) || secJob(sec)) return; secAsk(sec, "seccheck", skJobId(sec), {}); }
+  function secPatch(sec) {
+    if (skJob(sec) || spJob(sec) || secJob(sec)) return;
+    const names = [...(S.secTick?.[sec] || [])]; if (!names.length) return;
+    if (S.secConfirm !== "patch:" + sec) { S.secConfirm = "patch:" + sec; renderPicker(); return; } // it spends real money: the first tap asks
+    S.secConfirm = null; secAsk(sec, "secpatch", spJobId(sec), { industries: names });
+  }
+  /** Watch a sector request (check all, update from the checks) and bring the sector in once it's done. */
+  async function secWatchId(id) {
+    const db = await outlookDb().catch(() => null); if (!db || JOB || (S.ghWatched ||= {})[id]) return; S.ghWatched[id] = true;
+    try { db.doc("pfjobs/" + id).onSnapshot((snap) => { const x = snap.exists ? snap.data() : null; const was = S.ghJobs?.[id]?.state; (S.ghJobs ||= {})[id] = x;
+      if (x?.state === "running" || x?.state === "queued") ghTimer();
+      if (x?.state === "done" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) {
+        let pulled = null; try { pulled = localStorage.getItem(secPulledKey(id)); } catch {}
+        if (pulled !== x.done_at) { try { localStorage.setItem(secPulledKey(id), x.done_at); } catch {} secPullSoon(); }
+      }
+      if (x?.state !== was) renderPicker(); }, () => {}); } catch {}
+  }
+  /** Every industry's last check, from the sector overview's rows: the ones worth updating first. */
+  function secChecks(sec) {
+    const rows = S.sectorRec[sec]?.rows || {};
+    return Object.entries(rows).filter(([n, r]) => r?.review?.date && !Universe.folded?.(n)).map(([n, r]) => ({ name: n, ...r.review }))
+      .sort((a, b) => (b.need - a.need) || (b.lead - a.lead) || (b.edit - a.edit) || a.name.localeCompare(b.name));
+  }
+  function secCheckBlock(sec, n) {
+    const ck = skJob(sec), up = spJob(sec), xs = S.ghJobs?.[skJobId(sec)], xu = S.ghJobs?.[spJobId(sec)];
+    secWatchId(skJobId(sec)); secWatchId(spJobId(sec));
+    const can = !!PF_TRIGGER && !!S.mcp && !busy() && !ck && !up && !secJob(sec);
+    const runLink = (x) => (x?.run_url ? ` <a href="${esc(x.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>.` : "");
+    const mins = (x) => Math.max(0, Math.round((Date.now() - Date.parse(x.started_at || x.requested_at)) / 60000));
+    const all = secChecks(sec), latest = all.map((x) => x.at || x.date).sort().pop() || "";
+    // Recent checks (the last 3 days) are listed; the ones worth updating start ticked, again whenever a newer check arrives.
+    const recent = all.filter((x) => Date.now() - Date.parse(x.at || x.date) < 3 * 864e5);
+    S.secTick ||= {}; S.secTickAt ||= {};
+    if (S.secTickAt[sec] !== latest) { S.secTick[sec] = new Set(recent.filter((x) => x.need).map((x) => x.name)); S.secTickAt[sec] = latest; }
+    const tick = S.secTick[sec] || new Set(), picked = recent.filter((x) => tick.has(x.name) && x.need);
+    const cost = picked.reduce((a, b) => a + ptEst(b), 0), needN = recent.filter((x) => x.need).length;
+    const pc1 = (v) => (isNum(num(v)) ? `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%` : "");
+    const status = ck ? `<div class="notice info"><span><b>Checking every ${esc(sec)} industry on GitHub</b>: ${ck.state === "queued" ? "starting the run" : `running, ${mins(ck)} min so far`} (usually 10-20 minutes). The results come in here by themselves.${runLink(ck)}</span></div>`
+      : up ? `<div class="notice info"><span><b>Updating ${(() => { const k = (JSON.parse(up.request || "{}").industries || []).length; return k === 1 ? `1 ${esc(sec)} industry` : `${k || ""} ${esc(sec)} industries`; })()} from ${up.request && (JSON.parse(up.request).industries || []).length === 1 ? "its check" : "their checks"} on GitHub</b>: ${up.state === "queued" ? "starting the run" : `running, ${mins(up)} min so far`} (usually 20-40 minutes, several at once). Each industry's What needs updating shows what changed.${runLink(up)}</span></div>`
+      : [xs, xu].filter((x) => x?.state === "failed" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000).map((x) => `<div class="notice err"><span><b>${x.kind === "seccheck" ? "The check" : "The update"} didn't finish:</b> ${esc(String(x.result || "no reason given").replace(/\.$/, ""))}.${runLink(x)}</span></div>`).join("");
+    const checkBtn = `<button data-sec-check="${esc(sec)}" ${can ? "" : "disabled"} title="On GitHub: every ${esc(sec)} industry's numbers brought up to date, the news, filings and macro since its analysis read, and which parts need updating and why (one quick Claude call an industry). Nothing is rewritten.">${ck ? "Checking…" : `Check all ${n} industries`}</button>`;
+    const list = recent.length ? `<ul class="sec-ck-list">${recent.map((x) => {
+      const tag = x.error ? `<span class="pill neu">check failed</span>` : x.applied ? `<span class="pill pos">updated ${esc(ago(x.applied.at))}</span>` : x.stale ? `<span class="pill neu">updated since</span>`
+        : x.need ? `${x.edit ? `<span class="pill ${x.high ? "neg" : "warn"}">${x.edit} part${x.edit === 1 ? "" : "s"}</span>` : ""}${x.material ? `<span class="pill warn">calls may change${x.horizons?.length ? ` (${esc(x.horizons.join(", "))})` : ""}</span>` : ""}` : `<span class="pill pos">still current</span>`;
+      return `<li class="${x.need ? "need" : ""}"><label><input type="checkbox" data-sec-tick="${esc(sec)}" value="${esc(x.name)}" ${tick.has(x.name) && x.need ? "checked" : ""} ${x.need && can ? "" : "disabled"}>
+        <span class="t"><button class="linkbtn" data-pick="${esc(x.name)}">${esc(x.name)}</button> ${tag}${isNum(num(x.move)) ? ` <span class="small muted">${pc1(x.move)} vs S&P ${pc1(x.spy)}</span>` : ""}</span></label>
+        ${x.need && x.why ? `<div class="small muted">${esc(x.why)}</div>` : ""}</li>`; }).join("")}</ul>` : "";
+    const confirmIt = S.secConfirm === "patch:" + sec;
+    const upd = recent.length ? `<div class="actions">${confirmIt ? `<button class="primary" data-sec-patch="${esc(sec)}">Tap again to update ${picked.length} (about $${cost.toFixed(2)})</button><button data-sec-cancel="1">Cancel</button>`
+      : `<button class="primary" data-sec-patch="${esc(sec)}" ${can && picked.length ? "" : "disabled"}>${up ? "Updating…" : picked.length ? `Update the ${picked.length} ticked on GitHub` : "Nothing ticked to update"}</button>`}
+      <span class="small muted">${needN} of ${recent.length} need updating. Each ticked industry: its analysts edit the parts the check named (minor ones left as they are), then the thesis, scenarios and calls are brought up to date; the lead model only where a call may change or a part needs updating. About $${cost.toFixed(2)} in all, several at once, usually 20-40 minutes.</span></div>` : "";
+    const head = recent.length ? `<div class="small"><b>Last check:</b> ${esc(ago(latest))} · ${needN} of ${recent.length} industries need updating</div>` : `<div class="small muted">Check all: every industry's numbers and news brought up to date on GitHub, and which parts of each analysis need updating and why (about $${(0.03 * n).toFixed(2)} for all ${n}, 10-20 minutes). Then you choose which to update.</div>`;
+    return `<div class="sec-ck"><div class="actions">${checkBtn}</div>${status}${head}${list}${upd}</div>`;
+  }
+
   /** The sector box's GitHub row: Update every industry, Pull, and how the last update went. */
   function secGithubRow(sec, n) {
     if (JOB) return "";
@@ -26197,7 +26308,7 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
       note = `<div class="notice info"><span><b>Updating every ${esc(sec)} industry on GitHub</b>: ${on.state === "queued" ? "starting the run" : `running, ${m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`} so far`} (usually 1-5 hours). When it's done, the page gets it from GitHub and saves it by itself, even if you close it and come back later.${run}</span></div>`; }
     else if (x?.state === "done" && x.done_at && Date.now() - Date.parse(x.done_at) < 3 * 24 * 3600000) note = `<div class="small muted">Last updated on GitHub ${esc(ago(x.done_at))}.${run}</div>`;
     else if (x?.state === "failed" && x.done_at && Date.now() - Date.parse(x.done_at) < 24 * 3600000) note = `<div class="notice err"><span><b>The last ${esc(sec)} update didn't finish:</b> ${esc(String(x.result || "no reason given").replace(/\.$/, ""))}.${run} Whatever it finished is kept: Pull brings it in, and Update continues.</span></div>`;
-    return `<div class="sec-gh"><div class="actions">${upd}${pull}</div>${note}<div class="small muted">Opening ${esc(sec)} brings in what GitHub has for it (Claude copies GitHub's newest when the last copy is over 30 minutes old). Pull does that now. Update: every industry in ${esc(sec)} brought fully up to date on GitHub, about $${SEC_COST.toFixed(2)} an industry on your API key.</div></div>`;
+    return `<div class="sec-gh">${secCheckBlock(sec, n)}<div class="actions">${upd}${pull}</div>${note}<div class="small muted">Opening ${esc(sec)} brings in what GitHub has for it (Claude copies GitHub's newest when the last copy is over 30 minutes old). Pull does that now. Update: every industry in ${esc(sec)} brought fully up to date on GitHub, about $${SEC_COST.toFixed(2)} an industry on your API key.</div></div>`;
   }
 
   // ============================================================= The daily update: every industry, on GitHub
@@ -29924,6 +30035,8 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
   }
 
   // ------------------------------------------------------------- events
+  document.addEventListener("change", (ev) => { const t = ev.target; if (!t?.dataset?.secTick) return;
+    const sec = t.dataset.secTick, set = ((S.secTick ||= {})[sec] ||= new Set()); if (t.checked) set.add(t.value); else set.delete(t.value); if (S.secConfirm === "patch:" + sec) S.secConfirm = null; renderPicker(); });
   document.addEventListener("click", (ev) => {
     const t = ev.target.closest("button, th[data-sort], th[data-ssort]");
     if (!t) return;
@@ -29934,6 +30047,8 @@ If nothing here really changes this part, reply {"edits": [], "note": "why it st
     if (t.dataset.indCheck) { indCheck(t.dataset.indCheck); return; }
     if (t.dataset.indPatch) { indPatch(t.dataset.indPatch); return; }
     if (t.dataset.secUpdate) { secUpdate(t.dataset.secUpdate); return; }
+    if (t.dataset.secCheck) { secCheck(t.dataset.secCheck); return; }
+    if (t.dataset.secPatch) { secPatch(t.dataset.secPatch); return; }
     if (t.dataset.secCancel) { S.secConfirm = null; renderPicker(); return; }
     if (t.dataset.dailyRun) { dailyRun(); return; }
     if (t.dataset.dailyCancel) { S.dlyConfirm = false; renderPicker(); renderAdmin(); return; }

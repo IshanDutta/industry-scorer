@@ -164,6 +164,23 @@ Real run (Hardware, Equipment & Parts, Dec 23 2026): 7 parts $0.39, strategist $
 9 minutes in the job; 88-100% of each part's fields kept word for word. "Rewrite the whole analysis instead" is still
 there. `runner/test/check-browser.mjs <parts.json>` tests both states with a real result.
 
+## A whole sector: Check all, then Update the ticked
+
+Each sector box (`secCheckBlock`, under the sector's GitHub row) has **Check all N industries** (`secCheck`,
+`pfjobs/sk-<sector>`, kind "seccheck": `daily-fetch.yml` for the sector with `review=true`, run "Check all of <sector>")
+and then, from each industry's check (summarized into the sector overview's row as `review`, `reviewBrief`: parts to
+edit, high ones, whether a call may change, `need`, `lead`), a list with the industries worth updating ticked and
+**Update the N ticked on GitHub** (`secPatch`, confirm tap with the cost, `pfjobs/sp-<sector>`, kind "secpatch",
+`industries` the ticked names: one `daily-update.yml` run with industries `from check: a; b; c`, 8 at once). Both bring
+the sector in when done (`secWatchId` → `secPullSoon`). The task marks them done on success and copies nothing.
+Savings in every update from the check: minor parts are left as they are; the lead strategist only where a call may
+change or a part needs updating (`lead`), the balanced model otherwise, nothing when the check found nothing worth
+updating; the outlook only when a call moved. The nightly fetch keeps an industry's last check (`refreshIndustry`), and a
+check older than the analysis's last update says so (`stale`).
+Real run (Utilities, Dec 23 2026): Check all 6 industries, 8 minutes, $0.19; Update the 6 ticked (4 lead, 2 balanced,
+31 parts), 13 minutes in the job, $5.16 ($0.86 an industry; a full sector rewrite would be about $16.50).
+`runner/test/sector-check-browser.mjs` tests the block.
+
 ## The Admin tab and the daily-check trial
 
 The **Admin** tab (`renderAdmin`, `adm*` functions in `page.src.html`, tab 7) shows what the GitHub jobs cost and what the
