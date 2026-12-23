@@ -365,6 +365,13 @@ a.cite { cursor: pointer; } a.cite:hover { text-decoration: underline; }
 .pf-gradebtn { display: flex; gap: 12px; align-items: center; text-align: left; background: color-mix(in srgb, var(--ink) 4%, transparent); border-radius: 12px; padding: 8px 14px 8px 8px; }
 .pf-gradebtn > span { display: grid; }
 .pf-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.why-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 10px; align-items: start; }
+.why-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 5px; background: var(--sunk); }
+.why-top { display: flex; gap: 8px; align-items: baseline; } .why-l { flex: 1; font-weight: 600; } .why-g { font-size: 18px; }
+.why-bar { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--neg, #c75) 35%, transparent); overflow: hidden; } .why-bar i { display: block; height: 100%; background: var(--accent); }
+.why-row.gA .why-bar i { background: var(--gA); } .why-row.gB .why-bar i { background: var(--gB); } .why-row.gC .why-bar i { background: var(--gC); } .why-row.gD .why-bar i { background: var(--gD); } .why-row.gF .why-bar i { background: var(--gF, var(--gD)); }
+.swap { margin-top: 6px; border-top: 1px dashed var(--line); padding-top: 6px; } .swap summary { cursor: pointer; } .vsnow { margin-top: 6px; display: grid; gap: 4px; }
+.ov-holds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 10px; } .ov-hold { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; background: var(--sunk); } .ov-hold .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .ana-solo { margin-top: 16px; } .ana-solo-h { font-size: 20px; margin: 0 0 10px; }
 .pf-tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; color: var(--muted); padding: 10px 16px; font: 700 15px var(--display); font-stretch: 85%; white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
 .pf-tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
@@ -8918,14 +8925,26 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const syms = pfSyms(p), key = syms.join(",");
     const need = Horizon.addDays(pfStart(p), -10);
     if (!force && S.pfData?.key === key && S.pfData.day === today() && (S.pfData.from || "") <= need) return;
-    S.pfLoading = "Reading prices, quotes and facts"; S.pfErr = null; renderPortfolio();
-    try {
+    S.pfErr = null;
+    try { S.pfData = await pfFetch(p, (t) => { S.pfLoading = t; renderPortfolio(); }); }
+    catch (e) { S.pfErr = FATAL.has(e?.code) ? errText(e) : e?.message || String(e); }
+    finally { S.pfLoading = null; renderPortfolio(); }
+  }
+  /**
+   * Everything the portfolio pages show about a portfolio (the active one, or the recommended mix on New portfolio):
+   * prices from mid-2007, quotes, facts, the funds' holdings, sectors, countries and valuation, the companies inside.
+   * say(text) reports progress. The caches (prices, facts, fund holdings) are shared, so a second portfolio is quick.
+   */
+  async function pfFetch(p, say = () => {}) {
+    const syms = pfSyms(p), key = syms.join(",");
+    say("Reading prices, quotes and facts");
+    {
       const back = "2007-06-01", st = Horizon.addDays(pfStart(p), -10), from = st < back ? st : back, series = {};
       await pool([...syms, "SPY"], 4, async (sym) => { series[sym] = await trackSeries(sym, from).catch(() => null); }, null);
       const qs = (await optional(() => fmp("quote", { endpoint: "batch-quote", symbols: syms }), [])) || [], quotes = Object.fromEntries(qs.filter((q) => q?.symbol).map((q) => [q.symbol, q]));
       const info = {}; await pool(syms, 4, async (sym) => { info[sym] = await pfInfo(sym).catch(() => ({})); }, null);
       // Funds: their holdings and sector weights (the fund page's own fetch, kept 20 hours).
-      const funds = {}, fsec = {}, fpe = {}, fexp = {}, fctry = {}, fval = {}, ci0 = await coIndex().catch(() => null); S.pfLoading = "Reading the funds' holdings"; renderPortfolio();
+      const funds = {}, fsec = {}, fpe = {}, fexp = {}, fctry = {}, fval = {}, ci0 = await coIndex().catch(() => null); say("Reading the funds' holdings");
       await pool(syms.filter((s) => info[s]?.type === "etf" || info[s]?.type === "fund"), 2, async (sym) => { const raw = await fundRaw(sym).catch(() => null); if (!raw) return;
         funds[sym] = (raw.holdings || []).filter((h) => h.ticker || h.name).map((h) => ({ ticker: h.ticker || "", name: h.name, weight: h.weight }));
         const f = Portfolio.facts(sym, raw.info, raw.eod); if (!info[sym].name) info[sym].name = f.name; if (isNum(num(f.expense))) fexp[sym] = num(f.expense);
@@ -8955,8 +8974,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       const okT = (t) => t && /^[A-Z][A-Z0-9.\-]{0,6}$/.test(t), lt = { ...info };
       const want = [...new Set([...PMode.lookThrough(p.holdings.map((h) => ({ ...h, weight: num(h.weight) || 0 })), funds).rows.map((r) => r.ticker).filter(okT).slice(0, 60),
         ...Object.values(funds).flatMap((fh) => fh.slice().sort((a, b) => num(b.weight) - num(a.weight)).slice(0, 25).map((h) => h.ticker).filter(okT))])].filter((t) => !lt[t]).slice(0, 150), ltRows = want.map((ticker) => ({ ticker }));
-      if (ltRows.length) { let k = 0; S.pfLoading = `Reading the companies inside the funds (0 of ${ltRows.length})`; renderPortfolio();
-        await pool(ltRows, 4, async (r) => { lt[r.ticker] = await pfInfo(r.ticker).catch(() => ({})); if (++k % 10 === 0) { S.pfLoading = `Reading the companies inside the funds (${k} of ${ltRows.length})`; renderPortfolio(); } }, null); }
+      if (ltRows.length) { let k = 0; say(`Reading the companies inside the funds (0 of ${ltRows.length})`);
+        await pool(ltRows, 4, async (r) => { lt[r.ticker] = await pfInfo(r.ticker).catch(() => ({})); if (++k % 10 === 0) say(`Reading the companies inside the funds (${k} of ${ltRows.length})`); }, null); }
       // A fund's P/E through what it holds, where the saved runs didn't give one (a third of the fund or more read).
       for (const [sym, fh] of Object.entries(funds)) { if (fpe[sym] > 0) continue; let w = 0, inv = 0, tw = 0; for (const h of fh) { const x = num(h.weight); tw += x || 0; const pe = num(lt[h.ticker]?.pe); if (pe > 0 && x > 0) { w += x; inv += x / pe; } } if (inv > 0 && tw > 0 && w / tw >= 0.33) fpe[sym] = w / inv; }
       // The S&P 500's own sector weights (SPY), kept a week: what the portfolio's sectors are compared with.
@@ -8964,9 +8983,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       if (!spyRows) { spyRows = (await optional(() => fmp("etfAndMutualFunds", { endpoint: "sector-weighting", symbol: "SPY" }), [])) || []; if (spyRows.length) idbPut("spySecW", { at: new Date().toISOString(), rows: spyRows }).catch(() => {}); }
       const spySec = {}; for (const r of spyRows) { const v = num(String(r?.weightPercentage ?? "").replace("%", "")); if (r?.sector && v > 0 && !/cash/i.test(r.sector)) spySec[r.sector] = v; }
       const sst = Object.values(spySec).reduce((a, v) => a + v, 0); if (sst > 0) for (const k of Object.keys(spySec)) spySec[k] /= sst;
-      S.pfData = { key, from, day: today(), series, quotes, info, funds, fsec, fpe, fexp, fctry, fval, lt, spySec: sst > 0 ? spySec : null, cos: ci0?.cos || {} };
-    } catch (e) { S.pfErr = FATAL.has(e?.code) ? errText(e) : e?.message || String(e); }
-    finally { S.pfLoading = null; renderPortfolio(); }
+      return { key, from, day: today(), series, quotes, info, funds, fsec, fpe, fexp, fctry, fval, lt, spySec: sst > 0 ? spySec : null, cos: ci0?.cos || {} };
+    }
   }
   /** The active portfolio's holdings with prices, facts and look-through sectors filled in (code). */
   function pfHoldings(p, D) {
@@ -9215,7 +9233,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   function pfX(p, hs, D, total, pos) {
     const per = S.pfPeriod || "1Y", ser = D.series, cal = ser.SPY?.dates || null, last = (cal || []).slice(-1)[0] || today();
     const w = pfNowW(hs, pos), sig = [D.key, D.day, per, Object.entries(w).map(([k, v]) => k + v.toFixed(2)).join(","), (p.rebalanceEvents || []).length, p.totalInvestment].join("|");
-    if (S.pfXc?.sig === sig) return S.pfXc.x;
+    // Two portfolios can be on screen in turn (yours and the recommended mix): a small cache of each one's numbers.
+    const hit = (S.pfXm ||= new Map()).get(sig); if (hit) { S.pfXc = { sig, x: hit }; return hit; }
     const start = p.totalInvestment > 0 ? p.totalInvestment : 10000, evs = p.rebalanceEvents || [], from = PMode.periodStart(last, per), lineup = pfLineup(p, hs, from);
     const nv = PMode.nav(ser, lineup, { from, start, events: evs, calendar: cal }), m = nv.dates.length > 5 ? PMode.metrics(nv, ser.SPY) : null;
     const spyNav = PMode.nav({ SPY: ser.SPY }, [{ ticker: "SPY", weight: 100 }], { from, start, calendar: cal }), ms = spyNav.dates.length > 5 ? PMode.metrics(spyNav, ser.SPY) : null;
@@ -9229,7 +9248,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const x = { per, start, nv, m, spyNav, ms, bt, btSpy, mbt, mbtS, rc: PfX.riskContrib(A, w), corr: As.tickers.length > 1 ? PfX.correlations(As) : null,
       dd: PfX.drawdowns(bt, 5), uw: PfX.underwater(bt), uwS: btSpy ? PfX.underwater(btSpy) : [], cal: PfX.calendar(bt, btSpy), ds: PfX.dayStats(bt), ds1: PfX.dayStats(nv), roll: PfX.rolling(bt, btSpy, 126),
       ep: PfX.episodes(ser, w, ser.SPY, betas), proj: mbt ? PfX.projection(mbt.annReturn, mbt.volatility / 100, total || start) : null, w };
-    S.pfXc = { sig, x }; return x;
+    S.pfXc = { sig, x }; S.pfXm.set(sig, x); if (S.pfXm.size > 4) S.pfXm.delete(S.pfXm.keys().next().value); return x;
   }
   /** Regions: funds through their country weights, stocks by where the company is based. */
   function pfRegions(hs, D, w) {
@@ -9441,17 +9460,22 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const streetSec = stItems.length ? sec("pfx-street", "Wall Street on what it holds", "its 10 biggest companies, counting what the funds hold", streetSlot(stItems, { what: "companies in the portfolio", coverage: stItems.reduce((a, x) => a + x.w, 0), label: p.name })) : "";
     const evList = evs.length ? sec("pf-events", "Rebalances", `${evs.length}`, `<ul class="dlist small">${evs.slice().reverse().map((e) => `<li><b class="mono">${esc(e.date)}</b> ${esc(e.label || "Rebalance")}: ${(e.trades || []).filter((t) => Math.abs(t.amountUsd) >= 1).map((t) => `<span class="pill ${t.amountUsd > 0 ? "pos" : "neg"}">${t.amountUsd > 0 ? "BUY" : "SELL"} ${esc(t.ticker)} $${Math.abs(Math.round(t.amountUsd)).toLocaleString()}</span>`).join(" ")}</li>`).join("")}</ul>`) : "";
     const it = (ok, id, l) => (ok ? [id, l] : null);
-    const withId = (html, id) => (html ? html.replace(/^(\s*)<section /, `$1<section id="${id}" `) : "");
+    const withId = (html, id) => (!html ? "" : /^\s*<section [^>]*\bid="/.test(html) ? html.replace(/^(\s*<section [^>]*?)\bid="[^"]*"/, `$1id="${id}"`) : html.replace(/^(\s*)<section /, `$1<section id="${id}" `));
     const cardA = withId(add?.card, "pf-card"), holds = withId(add?.holds, "pf-holds"), mixA = withId(add?.mix, "pf-mix");
-    const groups = [{ label: "Our verdict", items: [it(cardA, "pf-card", "Report card")] }, { label: "At a glance", items: [["pfx-glance", "At a glance"]] },
+    // More from the analysis: why it scores what it does, the full write-up, the macro and foreign affairs through its
+    // industries, and anything else a tab adds (each {id, label, html}, already a section with that id).
+    const whyA = add?.why || "", memoA = add?.memo || "", macroA = (add?.macro || []).filter((x) => x?.html), moreA = (add?.more || []).filter((x) => x?.html), lead = (add?.lead || []).filter((x) => x?.html);
+    const groups = [...lead.map((x) => ({ label: x.label, items: [[x.id, x.label]] })), { label: "Our verdict", items: [it(cardA, "pf-card", "Report card"), it(whyA, add?.whyId || "pf-why", "Why it scores what it does"), it(memoA, add?.memoId || "pf-analysis", add?.memoLabel || "The full analysis")] }, { label: "At a glance", items: [["pfx-glance", "At a glance"]] },
       { label: "Performance", items: [["pf-perf", "Value"], ["pfx-det", "Every holding"], it(ddSec, "pfx-dd", "Drawdowns"), it(rollSec, "pfx-roll", "Rolling 6 months"), it(attr, "pf-attr", "Where the return came from")] },
       { label: "Risk", items: [it(riskSec, "pfx-risk", "Risk & ratios"), it(rcSec, "pfx-rc", "Who carries the risk"), it(corrSec, "pfx-corr", "How they move together"), it(stressSec, "pfx-stress", "Stress test")] },
       { label: "What it owns", items: [["pfx-alloc", "Sectors & regions"], it(valSec, "pfx-val", "Valuation & quality"), it(lookSec, "pfx-look", "The companies inside"), it(indSec, "pfx-ind", "Industries & our calls"), it(mixA, "pf-mix", "You vs the target mix")] },
-      { label: "Each holding", items: [it(holds, "pf-holds", "What to do with each")] },
+      { label: add?.holdsLabel || "Each holding", items: [it(holds, "pf-holds", add?.holdsItem || "What to do with each")] },
+      { label: "Macro & foreign affairs", items: macroA.map((x) => [x.id, x.label]) },
       { label: "Income & costs", items: [["pfx-inc", "Income & costs"]] },
       { label: "Wall Street", items: [it(streetSec, "pfx-street", "Ratings")] },
       { label: "History", items: [it(evList, "pf-events", "Rebalances")] }];
-    return `<div class="shell">${sideNav(groups.filter((g) => g.items.some(Boolean)))}<div class="stream">${cardA}${glance}${perf}${detSec}${ddSec}${rollSec}${attr}${riskSec}${rcSec}${corrSec}${stressSec}${allocSec}${valSec}${lookSec}${indSec}${mixA}${holds}${incSec}${streetSec}${evList}</div></div>`;
+    groups.push(...moreA.map((x) => ({ label: x.label, items: [[x.id, x.label]] })));
+    return `<div class="shell">${sideNav(groups.filter((g) => g.items.some(Boolean)))}<div class="stream">${lead.map((x) => x.html).join("")}${cardA}${whyA}${memoA}${glance}${perf}${detSec}${ddSec}${rollSec}${attr}${riskSec}${rcSec}${corrSec}${stressSec}${allocSec}${valSec}${lookSec}${indSec}${mixA}${holds}${macroA.map((x) => x.html).join("")}${incSec}${streetSec}${evList}${moreA.map((x) => x.html).join("")}</div></div>`;
   }
   document.addEventListener("click", (ev) => { const t = ev.target.closest("[data-ind-go], [data-sec-go]"); if (!t || !t.closest("#pfx-ind")) return; const root = $("pfx-ind");
     const go = (el) => { if (!el) return; el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); el.classList.remove("pfx-flash"); void el.offsetWidth; el.classList.add("pfx-flash"); };
@@ -9933,7 +9957,9 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (res.current && key === "improved") asks.push(sampleJson(EtfStrat.gradePrompt(goal, ds.text), { modelTier: "complex" }).then((x) => EtfStrat.clean("grade", x, ids)).catch((e) => { if (FATAL.has(e?.code)) throw e; return null; }));
     // The full case for each ETF in this version, one analyst per fund, in parallel.
     const heldSyms = res.cands.map((c, i) => [c.symbol, sel.w[i]]).filter(([s, w]) => w > 0 && res.deep?.[s]).sort((a, b) => b[1] - a[1]).map(([s]) => s), etfs = {}, etfFacts = {};
-    const deepAsks = heldSyms.map((s) => { const facts = EtfDeep.text(res.deep[s], goal, EtfDeep.role(s, sel, res.cands, res.T), { mixLabel: "this mix", others: heldSyms.filter((x) => x !== s) }); etfFacts[s] = facts;
+    // With today's holdings beside each fund's facts, its analyst can say why it beats what the client holds now (vs_current).
+    const hNow = res.current && res.holdings?.length ? PfDeep.holdText(res.holdings) : "";
+    const deepAsks = heldSyms.map((s) => { const facts = EtfDeep.text(res.deep[s], goal, EtfDeep.role(s, sel, res.cands, res.T), { mixLabel: "this mix", others: heldSyms.filter((x) => x !== s) }) + (hNow ? "\n" + hNow : ""); etfFacts[s] = facts;
       return sampleJson(EtfDeep.prompt(s, goal, facts, { improving: !!res.current }), { modelTier: "complex" }).then((x) => { etfs[s] = EtfDeep.clean(x, EtfDeep.idsOf(facts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; }); });
     // The opportunities desk and the holding-by-holding review, written once (with the first version).
     let desk = null, deskFacts = "", review = null, reviewFacts = "";
@@ -9944,12 +9970,17 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
         deepAsks.push(sampleJson(PfDeep.oppPrompt(goal, PfDeep.oppText(res.desk, goal), { holdings: (hText ? hText + "\n" : "") + mixLine }), { modelTier: "complex" }).then((x) => { desk = PfDeep.oppClean(x, PfDeep.idsOf(facts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })); }
       if (hText) { reviewFacts = hText + "\n" + mixLine; deepAsks.push(sampleJson(PfDeep.holdPrompt(goal, reviewFacts), { modelTier: "complex" }).then((x) => { review = PfDeep.holdClean(x, PfDeep.idsOf(reviewFacts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })); }
     }
+    // Today's portfolio analyzed in full (Your portfolio): why it scores what it does and what would lift it.
+    let curMemo = null, curMemoFacts = "";
+    if (res.current && res.pf?.current && key === "improved") {
+      curMemoFacts = ds.text + "\n" + PfDeep.text(res.pf.current, null, res.deep, { who: "Today's portfolio", grade: res.grades?.current?.letter, amount: res.pf.amount }) + (hNow ? "\n" + hNow : "");
+      deepAsks.push(sampleJson(PfDeep.curMemoPrompt(goal, curMemoFacts), { modelTier: "complex" }).then((x) => { curMemo = PfDeep.memoClean(x, PfDeep.idsOf(curMemoFacts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })); }
     // The full investment memo, from every fact above plus the whole-portfolio numbers.
     let memo = null, memoFacts = "";
     if (res.pf?.versions?.[key]) { memoFacts = ds.text + "\n" + PfDeep.text(res.pf.versions[key], key === "improved" ? res.pf.current : null, res.deep, { grade: res.grades?.[key]?.letter, curGrade: res.grades?.current?.letter, cost: vw.cost, yield: vw.yield, amount: res.pf.amount });
       deepAsks.push(sampleJson(PfDeep.memoPrompt(goal, memoFacts, { improving: !!res.current && key === "improved" }), { modelTier: "complex" }).then((x) => { memo = PfDeep.memoClean(x, EtfStrat.idsOf(memoFacts)); }).catch((e) => { if (FATAL.has(e?.code)) throw e; })); }
     const [got] = await Promise.all([Promise.all(asks), Promise.all(deepAsks)]);
-    return { allocation: got[0], selection: got[1], risks: got[2], verdict: got[3] || null, etfs, etfFacts, memo, memoFacts, desk, deskFacts, review, reviewFacts, dossier: ds.text, ids: ds.ids, at: new Date().toISOString() };
+    return { allocation: got[0], selection: got[1], risks: got[2], verdict: got[3] || null, etfs, etfFacts, memo, memoFacts, curMemo, curMemoFacts, desk, deskFacts, review, reviewFacts, dossier: ds.text, ids: ds.ids, at: new Date().toISOString() };
   }
   // ------------------------------------------------------------- the Analysis tab: grade, then recommendations
   function recGoalDefaults() { return { ...EtfRec.UG.DEFAULT, amount: 10000, maxVol: "", minN: 8, maxN: 12, maxCost: 0.75, intl: false, bonds: true, exclude: "" }; }
@@ -10082,14 +10113,63 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   function holdingsView(A) {
     const H = A.holdings || []; if (!H.length) return "";
     const W = A.write?.improved || A.write?.recommended || {}, R = new Map((W.review || []).map((r) => [r.id, r])), wr = (t) => recRich(t, W.reviewFacts || "");
-    const AC = { keep: "pos", add: "pos2", trim: "warn", replace: "neg", sell: "neg2" };
+    const AC = { keep: "pos", add: "pos2", trim: "warn", replace: "neg", sell: "neg2" }, RP = PfWhy.replacements(A, A.write?.improved ? "improved" : "recommended", W.review);
     return `<section class="panel"><div class="panel-head"><h2>Your holdings, one by one</h2><span class="small muted">each one's record against the S&amp;P 500, what the runs expect for its industries, and what to do</span></div><div class="pf-cards" style="grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr))">${H.map((h, i) => { const r = R.get(`H${i + 1}`), act = h.broad ? "replace" : r?.action || h.action, s = h.stats, P = (k) => s?.periods?.find((q) => q.k === k);
       return `<div class="pf-card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><button class="linkbtn tick" ${h.type === "stock" ? `data-co="${esc(h.ticker)}"` : `data-fund="${esc(h.ticker)}"`} style="font-size:18px">${esc(h.ticker)}</button> <span class="pf-type">${h.type}</span><div class="small muted">${esc(showC(h.name, 40))}</div></div><div style="text-align:right"><span class="pill ${AC[act] || "neu"}" style="font-size:13px">${esc(act.toUpperCase())}</span><div class="mono small">${pct(h.weight, false, 1)}</div></div></div>
         ${r?.headline ? `<div><b>${wr(r.headline)}</b></div>` : ""}${r?.why ? `<div class="small">${wr(r.why)}</div>` : h.why.length ? `<div class="small">${esc(h.why.join("; "))}</div>` : ""}
         ${r?.instead ? `<div class="small"><b>Instead:</b> ${wr(r.instead)}</div>` : h.alternative ? `<div class="small"><b>Instead:</b> <b class="tick">${esc(h.alternative.symbol)}</b> <span class="muted">${esc(h.alternative.why)}</span></div>` : ""}
+        ${RP.byHolding.get(h.ticker) ? swapBox(h, RP.byHolding.get(h.ticker), A, r?.better || "") : ""}
         ${s ? `<div class="tbl-wrap"><table class="wrap-table" style="font-size:12px"><thead><tr><th></th>${["1Y", "3Y", "5Y"].map((k) => `<th class="n">${k}</th>`).join("")}</tr></thead><tbody><tr><td>${esc(h.ticker)}</td>${["1Y", "3Y", "5Y"].map((k) => `<td class="n ${cls(P(k)?.ret)}"><b>${pct(P(k)?.ret)}</b></td>`).join("")}</tr><tr><td class="muted">S&amp;P 500</td>${["1Y", "3Y", "5Y"].map((k) => `<td class="n muted">${pct(P(k)?.spy)}</td>`).join("")}</tr></tbody></table></div>
           <div class="small muted">vol ${pct(s.risk.vol, false, 0)} · beta ${fix(s.risk.beta)} · worst drop ${pct(s.drawdown.depth)} · ${pct(s.drawdown.from_high)} from high · cost ${pct(h.expense, false, 2)} · yield ${pct(h.yield, false, 1)} · expected ${pct(h.mu, false)}/yr</div>` : ""}
         ${h.industries.length ? `<div class="small">${h.industries.slice(0, 4).map((g) => `<span class="chip-s">${esc(g.name)} ${pct(g.weight, false, 0)} · <span class="${(g.z || 0) > 0.15 ? "up" : (g.z || 0) < -0.15 ? "down" : ""}">${esc(g.call12 || "—")}</span></span>`).join(" ")}</div>` : ""}</div>`; }).join("")}</div></section>`;
+  }
+  /**
+   * Why a version scores what it does (PfWhy.parts): the points each grade earns and loses, worst first, each with its
+   * reason and what would raise it (the strategist's where written, else code's from the analysis's numbers). For a
+   * recommended version, each grade also shows today's letter and the points it gains.
+   */
+  function scoreWhyView(A, key = "current", W = null, id = "pf-why") {
+    const V = W?.verdict, P = PfWhy.parts(A, key, key === "current" ? V : null); if (!P) return "";
+    const wr = (t) => recRich(t, W?.dossier || ""), cur = key === "current", gain = cur ? 0 : P.rows.reduce((s2, r) => s2 + (r.vs?.gain || 0), 0);
+    const intro = cur ? `The grade is an average of ${P.rows.length} parts, each counted by how much it matters for a ${esc(A.goalFull?.label?.toLowerCase() || "")} goal. It scores <b>${Math.round(P.score)}</b> of 100: here is where the other <b>${Math.round(100 - P.score)}</b> points went, biggest first.`
+      : `This mix scores <b>${Math.round(P.score)}</b> of 100 against today's <b>${Math.round(A.grades?.current?.score || 0)}</b>${gain ? ` (${gain >= 0 ? "+" : ""}${gain.toFixed(0)} points)` : ""}. Grade by grade, what it fixes and what it still gives up:`;
+    const rows = P.rows.map((r) => { const lostPct = Math.min(100, (r.lose / Math.max(1e-9, r.weight * 100)) * 100);
+      return `<div class="why-row ${GRADE_CLS(r.letter)}"><div class="why-top"><span class="why-l">${esc(r.label)}</span>${r.vs ? `<span class="small muted">today ${esc(r.vs.letter)} →</span>` : ""}<b class="why-g">${esc(r.letter)}</b></div>
+        <div class="why-bar" title="earns ${r.earn.toFixed(1)} of ${(r.weight * 100).toFixed(0)} points"><i style="width:${100 - lostPct}%"></i></div>
+        <div class="small muted">counts ${Math.round(r.weight * 100)}% · earns ${r.earn.toFixed(1)} of ${(r.weight * 100).toFixed(0)} points${r.lose >= 0.5 ? ` · <b>loses ${r.lose.toFixed(1)}</b>` : ""}${r.vs && Math.abs(r.vs.gain) >= 0.5 ? ` · <b class="${r.vs.gain > 0 ? "up" : "down"}">${r.vs.gain > 0 ? "+" : ""}${r.vs.gain.toFixed(1)} on today</b>` : ""}</div>
+        ${r.why ? `<div class="small">${r.written ? wr(r.why) : esc(r.why)}</div>` : ""}${cur && r.lift && r.lose >= 0.5 ? `<div class="small"><b>To raise it:</b> ${r.written ? wr(r.lift) : esc(r.lift)}</div>` : ""}</div>`; }).join("");
+    const beh = cur && V?.behaviour ? `<div class="box" style="margin-bottom:10px"><h3 style="margin:0 0 4px">Why it behaves the way it does</h3><p class="small" style="margin:0">${wr(V.behaviour)}</p></div>` : "";
+    return `<section class="panel" id="${id}"><div class="panel-head"><h2>${cur ? `Why it scores ${Math.round(P.score)} (${esc(P.letter)})` : `Why it scores ${Math.round(P.score)} (${esc(P.letter)})`}</h2><span class="small muted">${cur ? "every grade, the points it costs, why, and what would raise it" : "grade by grade against today's portfolio"}</span></div>
+      ${beh}<p class="small" style="margin:0 0 10px">${intro}</p><div class="why-grid">${rows}</div></section>`;
+  }
+  /** A holding against what replaces it (PfWhy.compare), with the written reason where the review gave one. */
+  function swapBox(h, sym, A, better = "") {
+    const c = (A.cands || []).find((x) => x.symbol === sym), d = A.deep?.[sym]; if (!c && !d) return "";
+    const cmp = PfWhy.compare({ label: h.ticker, stats: h.stats, expense: h.expense, yield: h.yield, mu: h.mu }, { label: sym, stats: d?.stats || c?.stats, expense: c?.expense ?? d?.expense, yield: c?.yield ?? d?.yield, mu: c?.mu ?? d?.mu });
+    const f = (v, k) => (k === "num" ? fix(v, 2) : k === "pct2" ? pct(v, false, 2) : k === "pct" ? pct(v, false, 1) : pct(v));
+    const mark = (r, side) => (r.better === side ? ` <span class="up">✓</span>` : "");
+    const W = A.write?.improved || A.write?.recommended || {};
+    return `<details class="swap"><summary class="small"><b>Why ${esc(sym)} is better than ${esc(h.ticker)}</b>${cmp.line ? ` <span class="muted">${esc(cmp.line)}</span>` : ""}</summary>
+      ${better ? `<p class="small" style="margin:6px 0">${recRich(better, W.reviewFacts || "")}</p>` : ""}
+      <div class="tbl-wrap"><table class="wrap-table nostack" style="font-size:12px"><thead><tr><th>Measure</th><th class="n">${esc(h.ticker)}</th><th class="n">${esc(sym)}</th></tr></thead><tbody>${cmp.rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="n">${f(r.a, r.kind)}${mark(r, "a")}</td><td class="n">${f(r.b, r.kind)}${mark(r, "b")}</td></tr>`).join("")}</tbody></table></div></details>`;
+  }
+  /** Today's portfolio analyzed in full (the strategist's memo of the current holdings), as cards like the investment memo. */
+  function curMemoView(A, id = "pf-analysis") {
+    const W = A.write?.improved || {}, M = W.curMemo;
+    if (!M) return A.current ? `<section class="panel" id="${id}"><div class="panel-head"><h2>Your portfolio, analyzed</h2></div><div class="small muted">${A.writing?.improved ? "The strategist is writing it." : "This analysis was written before the full write-up of today's portfolio was added: analyze again to get it."}</div></section>` : "";
+    const wm = (t) => recRich(t, W.curMemoFacts || W.dossier || ""), g = A.grades?.current, T3 = A.pf?.current?.track?.periods?.find((x) => x.k === "3Y");
+    const nums = [g ? `<div class="memo-stat"><span class="eyebrow">Grade</span><b>${esc(g.letter)}</b><span class="small muted">${Math.round(g.score)}/100</span></div>` : "", T3 ? `<div class="memo-stat"><span class="eyebrow">Last 3 years</span><b class="${cls(T3.ret)}">${pct(T3.ret)}</b><span class="small muted">S&amp;P 500 ${pct(T3.spy)}</span></div>` : "",
+      `<div class="memo-stat"><span class="eyebrow">Volatility</span><b>${pct(A.pf?.current?.track?.risk?.vol, false)}</b><span class="small muted">ceiling ${pct(A.goalFull?.vol, false, 0)}</span></div>`, `<div class="memo-stat"><span class="eyebrow">Expected a year</span><b>${pct(A.pf?.current?.mu, false)}</b><span class="small muted">the runs' view</span></div>`].join("");
+    return `<section class="panel memo" id="${id}"><div class="memo-cover"><div class="memo-cover-top"><div><span class="eyebrow">Your portfolio, analyzed · ${esc(fmtDate(A.day))}</span><h2>${wm(M.title || "Your portfolio")}</h2>${M.subtitle ? `<p class="memo-sub">${wm(M.subtitle)}</p>` : ""}</div></div>
+      <div class="memo-nums">${nums}</div>${M.summary ? `<div class="memo-summary">${String(M.summary).split(/\n+/).filter(Boolean).map((x) => `<p>${wm(x)}</p>`).join("")}</div>` : ""}</div>${memoBody(M, wm)}</section>`;
+  }
+  /** What a recommended ETF replaces in today's portfolio, and why it's better (the analyst's vs_current, the code's side by side). */
+  function recVsNow(sym, res, key, W) {
+    if (!res.current) return "";
+    const RP = PfWhy.replacements(res, key, (res.write?.improved || res.write?.recommended || {}).review), ts = RP.byEtf.get(sym) || [], vs = W?.etfs?.[sym]?.vs_current;
+    const big = ts.map((t) => (res.holdings || []).find((h) => h.ticker === t)).filter(Boolean).sort((a, b) => b.weight - a.weight)[0];
+    if (!ts.length && !vs) return `<div class="vsnow small"><b>New to your portfolio:</b> it adds what today's holdings don't have.</div>`;
+    return `<div class="vsnow small">${ts.length ? `<b>Replaces:</b> ${ts.map((t) => `<b class="tick">${esc(t)}</b>`).join(", ")}` : "<b>New to your portfolio</b>"}${vs ? `<div>${recRich(vs, W.etfFacts?.[sym] || "")}</div>` : ""}${big ? swapBox(big, sym, res) : ""}</div>`;
   }
   /** The opportunities desk. */
   function deskView(A) {
@@ -10129,8 +10209,12 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const wm = (t) => recRich(t, W.memoFacts || W.dossier || ""), steps = (M?.action_plan || []).slice(0, 5);
     const fixes = !steps.length ? (W.verdict?.fixes || []).slice(0, 5) : [];
     const todo = steps.length || fixes.length ? `<section><div class="ov-h"><h2>What to do</h2>${M?.conviction ? `<span class="pill ${M.conviction >= 7 ? "pos2" : "pos"}">conviction ${M.conviction}/10</span>` : ""}</div>${M?.title ? `<p style="margin:0 0 8px;font-size:16px"><b>${wm(M.title)}</b></p>` : ""}<div style="display:grid;gap:8px">${steps.length ? steps.map((s, i) => `<div class="ov-step"><span class="n">${i + 1}</span><div><b>${esc(s.step)}</b><div class="small">${wm(s.detail)}</div></div></div>`).join("") : fixes.map((f, i) => `<div class="ov-step"><span class="n">${i + 1}</span><div class="small">${recRich(f, W.dossier || "")}</div></div>`).join("")}</div></section>` : "";
+    const RP = A.current ? PfWhy.replacements(A, R.key, (A.write?.improved || A.write?.recommended || {}).review) : null;
     const etfs = `<section><div class="ov-h"><h2>Your new ETFs</h2><button class="sm" data-pf="ana-sub-new">Full details</button></div><div class="ov-grid">${R.held.map(({ c, w }) => { const X = W.etfs?.[c.symbol], s = c.stats || A.deep?.[c.symbol]?.stats, P = (k) => s?.periods?.find((q) => q.k === k), top = Object.entries(c.vec?.ind || {}).filter(([k]) => !k.startsWith("(")).sort((a, b) => b[1] - a[1])[0];
       return `<div class="ov-card"><div class="row"><div><button class="linkbtn sym" data-fund="${esc(c.symbol)}">${esc(c.symbol)}</button>${X?.conviction ? ` <span class="pill ${X.conviction >= 7 ? "pos2" : X.conviction >= 5 ? "pos" : "neu"}">${X.conviction}/10</span>` : ""}<div class="small muted ellip">${esc(showC(c.info?.name || "", 40))}</div></div><div style="text-align:right"><div class="ov-wt">${(w * 100).toFixed(1)}%</div><div class="small muted">${usd(R.total * w)}</div></div></div>
+        ${RP ? (() => { const ts = RP.byEtf.get(c.symbol) || [], big = ts.map((t) => A.holdings.find((h) => h.ticker === t)).filter(Boolean).sort((a, b) => b.weight - a.weight)[0], d = A.deep?.[c.symbol];
+          const cmp = big ? PfWhy.compare({ label: big.ticker, stats: big.stats, expense: big.expense, yield: big.yield, mu: big.mu }, { label: c.symbol, stats: d?.stats || c.stats, expense: c.expense, yield: c.yield, mu: c.mu }) : null;
+          return `<div class="small vsnow">${ts.length ? `<b>Replaces ${ts.map(esc).join(", ")}.</b> ${cmp?.line ? esc(cmp.line) : ""}` : `<b>New:</b> adds what today's holdings don't have.`}${W.etfs?.[c.symbol]?.vs_current ? ` ${recRich(W.etfs[c.symbol].vs_current, W.etfFacts?.[c.symbol] || "")}` : ""}</div>`; })() : ""}
         ${X?.verdict ? `<div class="small">${recRich(X.verdict, W.etfFacts?.[c.symbol] || "")}</div>` : c.isBond ? `<div class="small muted">${esc(EtfStrat.BUCKETS[c.bucket] || "Bonds")} · yield ${pct(c.yield, false, 2)}</div>` : top ? `<div class="small muted">${esc(top[0])} ${pct(top[1], false, 0)}</div>` : ""}
         <div class="ov-mini"><div><span class="small muted">1Y</span><b class="${cls(P("1Y")?.ret)}">${pct(P("1Y")?.ret, true, 0)}</b></div><div><span class="small muted">3Y/yr</span><b class="${cls(P("3Y")?.ret)}">${pct(P("3Y")?.ret, true, 0)}</b></div><div><span class="small muted">${c.isBond ? "yield" : "quality"}</span><b>${c.isBond ? pct(c.yield, false, 1) : isNum(c.quality) ? c.quality : "—"}</b></div></div></div>`; }).join("")}</div></section>`;
     const X = W.desk, D = A.desk || [], top = (X?.top?.length ? X.top : D.slice(0, 3).map((_, i) => `Q${i + 1}`)).slice(0, 3), by = new Map((X?.opportunities || []).map((o) => [o.id, o]));
@@ -10138,7 +10222,10 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
         <div class="ov-mini"><div><span class="small muted">12M exp.</span><b class="${cls(o.exp12)}">${isNum(o.exp12) ? o.exp12.toFixed(1) + "%" : "—"}</b></div><div><span class="small muted">P/E pct</span><b>${isNum(o.pe_pct) ? Math.round(o.pe_pct * 100) : "—"}</b></div><div><span class="small muted">you own</span><b>${pct(o.have, false, 0)}</b></div></div>
         ${w?.how ? `<div class="small"><b>How:</b> ${recRich(w.how, W.deskFacts || "")}</div>` : o.etfs.length ? `<div class="small">${o.etfs.map((e) => `<b class="tick">${esc(e.symbol)}</b>`).join(" · ")}</div>` : ""}</div>`; }).join("")}</div></section>` : "";
     const AC = { keep: "pos", add: "pos2", trim: "warn", replace: "neg", sell: "neg2" }, rv = new Map((W.review || []).map((r) => [r.id, r]));
-    const hold = (A.holdings || []).length ? `<section><div class="ov-h"><h2>What happens to what you hold</h2><button class="sm" data-pf="ana-sub-portfolio">Details</button></div><div class="ov-chips">${A.holdings.map((h, i) => { const act = h.broad ? "replace" : rv.get(`H${i + 1}`)?.action || h.action; return `<span class="ov-chip"><b class="tick">${esc(h.ticker)}</b><span class="mono small">${pct(h.weight, false, 0)}</span><span class="pill ${AC[act] || "neu"}">${esc(act)}</span></span>`; }).join("")}</div></section>` : "";
+    // What happens to each holding, and why the replacement is better (the review's reason, the code's side by side).
+    const RV = (A.write?.improved || A.write?.recommended || {}), rvw = (t) => recRich(t, RV.reviewFacts || "");
+    const hold = (A.holdings || []).length ? `<section><div class="ov-h"><h2>What happens to what you hold</h2><button class="sm" data-pf="ana-sub-portfolio">Details</button></div><div class="ov-holds">${A.holdings.map((h, i) => { const r = (RV.review || []).find((x) => x.id === `H${i + 1}`) || rv.get(`H${i + 1}`), act = h.broad ? "replace" : r?.action || h.action, to = RP?.byHolding.get(h.ticker);
+      return `<div class="ov-hold"><div class="row"><span><b class="tick">${esc(h.ticker)}</b> <span class="mono small muted">${pct(h.weight, false, 0)}</span></span><span class="pill ${AC[act] || "neu"}">${esc(act)}</span></div>${r?.headline ? `<div class="small">${rvw(r.headline)}</div>` : ""}${r?.better ? `<div class="small"><b>Why it's better:</b> ${rvw(r.better)}</div>` : ""}${to ? swapBox(h, to, A) : ""}</div>`; }).join("")}</div></section>` : "";
     return `<div style="display:grid;gap:18px">${hero}${todo}${etfs}${opps}${hold}</div>`;
   }
   /** How each ETF was chosen: for every industry in the target, the shortlist of funds that could carry it. */
@@ -10167,9 +10254,15 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     return "loading";
   }
   const INTEL_SECS = [["iv-snap", "Snapshot"], ["iv-macro", "Macro"], ["iv-world", "World events"], ["iv-trade", "Trade"], ["iv-reg", "Regulation"], ["iv-cycle", "Cycle & KPIs"], ["iv-debate", "Debates & scenarios"], ["iv-times", "Times like this"], ["iv-ind", "Industry by industry"], ["iv-cal", "Calendar"]];
-  function intelView(A) {
-    const who = S.intelWho === "new" ? "new" : "current", hasCur = !!A.current, cur = INTEL_SECS.some(([id]) => id === S.intelSec) ? S.intelSec : "iv-snap";
+  /**
+   * Macro & foreign affairs through every industry report the portfolio holds. With parts: {who}, the sections themselves
+   * ({snap, macro, world, trade, reg, debate, cal, ...}, or "loading", or null) for Your portfolio (who "current") and
+   * New portfolio (who "new"); without, the old single view with its own tabs.
+   */
+  function intelView(A, opts = null) {
+    const who = opts?.who || (S.intelWho === "new" ? "new" : "current"), hasCur = !!A.current, cur = INTEL_SECS.some(([id]) => id === S.intelSec) ? S.intelSec : "iv-snap";
     const I = pfIntel(A, hasCur ? who : "new");
+    if (opts?.parts && (I === "loading" || !I)) return I || null;
     const seg = `<div class="seg iv-seg">${hasCur ? `<button aria-pressed="${who === "current"}" data-pf="intel-who-current">Your portfolio</button>` : ""}<button aria-pressed="${who === "new" || !hasCur}" data-pf="intel-who-new">New portfolio</button></div>`;
     const head = `<section class="panel iv-head"><div class="panel-head"><div><span class="eyebrow">Through every industry report</span><h2>Macro & foreign affairs</h2></div>${seg}</div>
       <p class="small muted" style="margin:0">Nothing here is written for this page: it is each industry run's own macro, world-events, trade, regulation, KPI and history analysis, weighted by what the portfolio holds in each industry.</p>
@@ -10316,8 +10409,22 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       .filter((x) => x.date && x.date >= today() && (x.kind === "macro" || (num(x.w) || 0) >= 0.01)).sort((a, b) => (a.date < b.date ? -1 : 1)).filter((x, i, arr) => arr.findIndex((y) => y.date === x.date && lc(y.title).slice(0, 30) === lc(x.title).slice(0, 30)) === i).slice(0, 40);
     const calS = cal.length ? sec("iv-cal", "Calendar", "the dated events its industries' reports are watching", `<div class="iv-list">${cal.map((x) => `<div class="iv-row top"><span class="mono">${esc(fmtShort(x.date))}</span><span><span class="pill neu">${esc(x.kind || "event")}</span> <b>${cut(x.title, 140)}</b>${x.detail ? `<div class="small muted">${cut(x.detail, 200)}</div>` : ""}${x.inds?.length ? `<div class="small muted">${[...new Set(x.inds)].slice(0, 4).map(esc).join(", ")}</div>` : ""}</span></div>`).join("")}</div>`) : "";
 
+    if (opts?.parts) return { snap, macro, world: worldS, trade: tradeS, reg: regS, cycle: cycleS, debate: debS, times: timesS, ind: indS, cal: calS };
     const body = { "iv-snap": snap, "iv-macro": macro, "iv-world": worldS, "iv-trade": tradeS, "iv-reg": regS, "iv-cycle": cycleS, "iv-debate": debS, "iv-times": timesS, "iv-ind": indS, "iv-cal": calS }[cur];
     return head + (body || `<section class="panel"><div class="small muted">The industry reports behind this portfolio have nothing on this yet.</div></section>`);
+  }
+  /**
+   * The macro and foreign affairs a portfolio is exposed to, condensed (Your portfolio and New portfolio): the big
+   * picture, macro, world events, trade, regulation, where the reports disagree, and the calendar, each its own section
+   * for the sidebar (ids per portfolio so the two tabs don't share them). The KPI cycle, the historians and the
+   * industry-by-industry reads are left out: the industries' own pages and the dashboard's industry section have them.
+   */
+  function intelParts(A, who) {
+    const I = intelView(A, { who, parts: true });
+    if (I === "loading") return [{ id: `iv-${who}-load`, label: "Macro & foreign affairs", html: `<section class="panel" id="iv-${who}-load"><div class="panel-head"><h2>Macro &amp; foreign affairs</h2></div><div class="pf-run" style="border:0;padding:0"><div class="pf-spin"></div><div class="small muted">Reading the industry reports behind this portfolio</div></div></section>` }];
+    if (!I) return [];
+    const L = [["snap", "The big picture"], ["macro", "Macro"], ["world", "World events"], ["trade", "Trade"], ["reg", "Regulation"], ["debate", "Where the reports disagree"], ["cal", "Calendar"]];
+    return L.filter(([k]) => I[k]).map(([k, l]) => { const id = `iv-${who}-${k}`; return { id, label: l, html: I[k].replace(/^(\s*)<section ([^>]*?)id="[^"]*"/, `$1<section $2id="${id}"`) }; });
   }
   function anaResult(p, A, ctx = {}) {
     if (!A?.sels) return "";
@@ -10328,16 +10435,60 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (A.current) { const got = new Map(A.current.ach.industries.map((x) => [x.name, x.got])), rows = [...A.tgt.held.map((h) => ({ name: h.name, t: h.target, g: got.get(h.name) || 0 })), ...A.current.ach.industries.filter((x) => !x.target && x.got > 0.01).map((x) => ({ name: x.name, t: 0, g: x.got }))].sort((a, b) => Math.max(b.t, b.g) - Math.max(a.t, a.g)).slice(0, 18), mx = Math.max(...rows.map((r) => Math.max(r.t, r.g)), 0.01);
       mixS = `<section class="panel"><div class="panel-head"><h2>Where you are vs where the runs say to be</h2><span class="small muted">your look-through industry mix against the target for this goal</span></div><div class="pf-vs">${rows.map((r) => `<div class="pf-vs-row"><span class="ellip">${esc(r.name)}</span><div class="pf-vs-bars"><i class="t" style="width:${(r.t / mx) * 100}%"></i><i class="g" style="width:${(r.g / mx) * 100}%"></i></div><span class="mono small ${r.g - r.t > 0.02 ? "down" : r.t - r.g > 0.02 ? "up" : "muted"}">${pct(r.g, false, 0)} → ${pct(r.t, false, 0)}</span></div>`).join("")}</div>
         <div class="legend"><span><i style="background:var(--accent)"></i>target</span><span><i style="background:var(--c3)"></i>yours today</span></div></section>`; }
-    // Your portfolio: the numbers (the old Dashboard) with the analysis's read in place: the report card first, the
-    // industry mix against the target beside the industries, what to do with each holding after what it owns.
-    const yours = () => (ctx.hs ? pfDash(p, ctx.hs, ctx.D, ctx.total, ctx.pos, { card: cur, holds: holdingsView(A), mix: mixS }) : cur + holdingsView(A) + mixS);
+    // Your portfolio: the numbers (the old Dashboard) with the analysis's read in place: the report card, why it scores
+    // what it does and the full analysis first, the industry mix against the target beside the industries, what to do
+    // with each holding (and why the replacement is better) after what it owns, then its macro and foreign affairs.
+    const RW = A.write?.improved || A.write?.recommended || {};
+    const yours = () => { const ex = { card: cur, why: scoreWhyView(A, "current", RW), memo: curMemoView(A), holds: holdingsView(A), mix: mixS, macro: intelParts(A, "current") };
+      return ctx.hs ? pfDash(p, ctx.hs, ctx.D, ctx.total, ctx.pos, ex) : [ex.card, ex.why, ex.memo, ex.holds, ex.mix].join(""); };
     const R = recView(A, true); if (!R || typeof R === "string") return yours() + deskView(A) + (R || "");
-    const tabs = [["portfolio", "Your portfolio"], ["overview", "Overview"], ["new", "New portfolio"], ["opps", "Opportunities", (A.desk || []).length], ["macro", "Macro & foreign affairs"], ["deep", "Deep dive"]];
+    // Four tabs: the old Macro & foreign affairs went into Your portfolio and New portfolio (each its own portfolio's),
+    // the old Deep dive into New portfolio (the industries, bonds, horizons, risks), Overview (how it was built) and
+    // Opportunities (the runs' best cases).
+    const tabs = [["portfolio", "Your portfolio"], ["overview", "Overview"], ["new", "New portfolio"], ["opps", "Opportunities", (A.desk || []).length]];
     const sub = tabs.some(([k]) => k === S.anaSub) ? S.anaSub : "portfolio";
     const nav = `<div id="ana-top"></div><nav class="ana-nav">${tabs.map(([k, l, c]) => `<button class="${k === sub ? "on" : ""}" data-pf="ana-sub-${k}">${l}${c ? `<span class="cnt">${c}</span>` : ""}</button>`).join("")}</nav>`;
-    const body = sub === "overview" ? anaOverview(A, R) : sub === "portfolio" ? yours() : sub === "macro" ? intelView(A) : sub === "opps" ? deskView(A) || `<section class="panel"><div class="small muted">No opportunities in this analysis: analyze again.</div></section>`
-      : sub === "new" ? R.head + R.memo + R.etf + R.track + R.proj + R.own + R.imp + R.plan : sleevesView(A) + R.ind + R.bond + R.co + R.ovl + R.look + R.hz + R.opp + R.risk + R.stress + R.method;
+    const opps = () => (deskView(A) || `<section class="panel"><div class="small muted">No opportunities in this analysis: analyze again.</div></section>`) + (R.opp || "");
+    const overview = () => anaOverview(A, R) + `<div style="display:grid;gap:14px;margin-top:18px">${sleevesView(A)}${R.method || ""}</div>`;
+    const body = sub === "overview" ? overview() : sub === "portfolio" ? yours() : sub === "opps" ? opps() : sub === "new" ? recNewTab(p, A, R) : yours();
     return nav + body;
+  }
+  /** The recommended version as a portfolio the dashboard can show: its ETFs at their weights, from the same start. */
+  function recVirtual(p, A, R) {
+    return { id: `virt:${p.id}:${R.key}`, name: `New portfolio (${R.key})`, totalInvestment: R.total, startDate: pfStart(p), rebalanceEvents: [],
+      holdings: R.held.map(({ c, w }) => ({ ticker: c.symbol, name: c.info?.name || c.symbol, weight: Math.round(w * 1000) / 10, asset_type: "etf" })) };
+  }
+  /** The recommended mix's prices and facts (pfFetch), loaded once a day per mix; null while they load. */
+  function pfVirtData(vp) {
+    const k = vp.holdings.map((h) => h.ticker + h.weight).join(","), have = S.pfVirt?.[k];
+    if (have && have.day === today()) return have;
+    if (!S.mcp || (S.pfVirtBusy ||= {})[k]) return have || null;
+    S.pfVirtBusy[k] = true; let last = 0;
+    pfFetch(vp, (t) => { S.pfVirtSay = t; const now = Date.now(); if (now - last > 600) { last = now; if (S.anaSub === "new") renderPortfolio(); } })
+      .then((D) => { (S.pfVirt ||= {})[k] = D; S.pfVirtErr = null; }).catch((e) => { S.pfVirtErr = e?.message || String(e); })
+      .finally(() => { S.pfVirtBusy[k] = false; S.pfVirtSay = null; renderPortfolio(); });
+    return have || null;
+  }
+  /**
+   * New portfolio: the recommended version shown like Your portfolio (the same dashboard on its own prices: performance,
+   * risk, what it owns, income), with the analysis in place: the version and its case, why it scores what it does
+   * against today's portfolio, the investment memo, each ETF and why it beats what it replaces, the industry
+   * distribution and bonds, its macro and foreign affairs and risks, then what changes, the record, the projection,
+   * the horizons and the plan.
+   */
+  function recNewTab(p, A, R) {
+    const idOf = (html, d) => (String(html || "").match(/<section [^>]*?\bid="([^"]+)"/) || [])[1] || d;
+    const memo = R.memo ? (idOf(R.memo, "") ? R.memo : R.memo.replace(/^(\s*)<section /, '$1<section id="rec-memo" ')) : "";
+    const item = (html, label, d) => (html ? { id: idOf(html, d), label, html } : null);
+    const ex = { lead: [item(R.head, "This mix", "rec-sum")].filter(Boolean), why: scoreWhyView(A, R.key, R.W, "rec-why"), whyId: "rec-why", memo, memoId: idOf(memo, "rec-memo"), memoLabel: "The investment memo",
+      holds: R.etf, holdsLabel: "The ETFs", holdsItem: "Each ETF and why", mix: R.ind,
+      macro: [item(R.risk, "Risks", "rec-risks"), ...intelParts(A, "new")].filter(Boolean),
+      more: [item(R.bond, "The bond sleeve", "rec-bonds"), item(R.imp, "What changes and why", "rec-imp"), item(R.track, "The record", "rec-track"), item(R.proj, "Where it could go", "rec-proj"), item(R.hz, "Horizons and scenarios", "rec-hz"), item(R.plan, "Putting it on", "rec-plan")].filter(Boolean) };
+    const vp = recVirtual(p, A, R), DV = pfVirtData(vp);
+    if (!DV) { const wait = `<section class="panel"><div class="pf-run" style="border:0;padding:0"><div class="pf-spin"></div><div class="small muted">${S.pfVirtErr ? esc("Couldn't read this mix's prices: " + S.pfVirtErr) : esc(S.pfVirtSay || (S.mcp ? "Reading this mix's prices, quotes and facts" : "Prices need the page open in Claude"))}: its performance, risk and holdings show here once they're in.</div></div></section>`;
+      return [...ex.lead.map((x) => x.html), wait, ex.why, ex.memo, ex.holds, ex.mix, ...ex.macro.map((x) => x.html), ...ex.more.map((x) => x.html)].join(""); }
+    const hsV = pfHoldings(vp, DV), posV = pfPositions(vp, hsV, DV);
+    return pfDash(vp, hsV, DV, posV?.total > 0 ? posV.total : vp.totalInvestment, posV, ex);
   }
   /** Run the analysis in this page. */
   async function pfAnaHere(p) {
@@ -10996,6 +11147,18 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       <div class="small muted">Past returns don't guarantee future ones. Every number is computed from dividend-adjusted prices; the case is the analyst's reading of them and of the industry runs.</div></div></details>`;
   }
   /** The whole-portfolio sections: the investment memo, the track record, projections and scenarios, what it owns. */
+  /** A memo's bull and bear and one card per section (the investment memo, and Your portfolio, analyzed). */
+  function memoBody(M, wm) {
+    const icons = ["◆", "◎", "▦", "◧", "↗", "⟡", "◉", "⇄", "⚑", "↻", "✦", "▲"];
+      const side = (k, x) => (x && (x.case || x.points.length) ? `<div class="memo-side ${k}"><div class="eyebrow">${k === "bull" ? "What goes right" : "What goes wrong"}</div>${x.case ? `<p>${wm(x.case)}</p>` : ""}${x.points.length ? `<ul>${x.points.map((q) => `<li>${wm(q)}</li>`).join("")}</ul>` : ""}</div>` : "");
+    const card = (s2, i) => { const paras = String(s2.body || "").split(/\n+/).filter(Boolean), short = paras.slice(0, 1), rest = paras.slice(1);
+      return `<article class="memo-card${i === 0 ? " wide" : ""}"><header><span class="memo-ic">${icons[i % icons.length]}</span><div><span class="eyebrow">${String(i + 1).padStart(2, "0")}</span><h3>${esc(s2.title)}</h3></div></header>
+        ${s2.headline ? `<p class="memo-head">${wm(s2.headline)}</p>` : ""}
+        ${s2.stats?.length ? `<div class="memo-stats">${s2.stats.map((q) => `<div><b>${esc(q.value)}</b><span>${esc(q.label)}</span></div>`).join("")}</div>` : ""}
+        ${s2.points?.length ? `<ul class="memo-pts">${s2.points.map((q) => `<li>${wm(q)}</li>`).join("")}</ul>` : ""}
+        ${paras.length ? (s2.points?.length ? `<details class="memo-more"><summary>Read the full section</summary><div class="prose">${paras.map((x) => `<p>${wm(x)}</p>`).join("")}</div></details>` : `<div class="prose">${short.map((x) => `<p>${wm(x)}</p>`).join("")}</div>${rest.length ? `<details class="memo-more"><summary>Read more</summary><div class="prose">${rest.map((x) => `<p>${wm(x)}</p>`).join("")}</div></details>` : ""}`) : ""}</article>`; };
+    return `${M.bull || M.bear ? `<div class="memo-sides">${side("bull", M.bull)}${side("bear", M.bear)}</div>` : ""}<div class="memo-grid">${(M.sections || []).map(card).join("")}</div>`;
+  }
   function recPortfolio(res, key, W, total) {
     const A = res.pf?.versions?.[key], cur = key === "improved" ? res.pf?.current : null, out = { memo: "", track: "", proj: "", own: "" }; if (!A) return out;
     const M = W?.memo, wm = (t) => recRich(t, W?.memoFacts || W?.dossier || ""), para = (t) => String(t || "").split(/\n+/).filter(Boolean).map((x) => `<p>${wm(x)}</p>`).join("");
@@ -11006,18 +11169,10 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       const nums = [stat("Expected a year", pct(res.views?.[key]?.mu, false), "the runs' view"), T3 ? stat("Last 3 years", pct(T3.ret), `S&amp;P 500 ${pct(T3.spy)}`, cls(T3.ret)) : "", Pv[5] ? stat("In 5 years", usd(Pv[5].p50), `${usd(Pv[5].p5)} – ${usd(Pv[5].p95)}`) : "", Pv[1] ? stat("Chance of a loss", pct(Pv[1].p_loss, false, 0), "over 1 year") : "",
         sc?.bull ? stat("Bull / bear", `<span class="up">${pct(sc.bull.portfolio, true, 0)}</span> / <span class="down">${pct(sc.bear?.portfolio, true, 0)}</span>`, "the runs' 12M scenarios") : "", stat("Volatility", pct(A.risk?.vol, false), "")].join("");
       const ring = isNum(cv) ? `<div class="memo-conv" style="--p:${cv * 10}"><b>${cv}</b><span>/10</span></div>` : "";
-      const side = (k, x) => (x && (x.case || x.points.length) ? `<div class="memo-side ${k}"><div class="eyebrow">${k === "bull" ? "What goes right" : "What goes wrong"}</div>${x.case ? `<p>${wm(x.case)}</p>` : ""}${x.points.length ? `<ul>${x.points.map((q) => `<li>${wm(q)}</li>`).join("")}</ul>` : ""}</div>` : "");
-      const card = (s2, i) => { const paras = String(s2.body || "").split(/\n+/).filter(Boolean), short = paras.slice(0, 1), rest = paras.slice(1);
-        return `<article class="memo-card${i === 0 ? " wide" : ""}"><header><span class="memo-ic">${icons[i % icons.length]}</span><div><span class="eyebrow">${String(i + 1).padStart(2, "0")}</span><h3>${esc(s2.title)}</h3></div></header>
-          ${s2.headline ? `<p class="memo-head">${wm(s2.headline)}</p>` : ""}
-          ${s2.stats?.length ? `<div class="memo-stats">${s2.stats.map((q) => `<div><b>${esc(q.value)}</b><span>${esc(q.label)}</span></div>`).join("")}</div>` : ""}
-          ${s2.points?.length ? `<ul class="memo-pts">${s2.points.map((q) => `<li>${wm(q)}</li>`).join("")}</ul>` : ""}
-          ${paras.length ? (s2.points?.length ? `<details class="memo-more"><summary>Read the full section</summary><div class="prose">${paras.map((x) => `<p>${wm(x)}</p>`).join("")}</div></details>` : `<div class="prose">${short.map((x) => `<p>${wm(x)}</p>`).join("")}</div>${rest.length ? `<details class="memo-more"><summary>Read more</summary><div class="prose">${rest.map((x) => `<p>${wm(x)}</p>`).join("")}</div></details>` : ""}`) : ""}</article>`; };
       const WHEN = { now: "pos2", "this week": "pos", "this month": "neu", "on a dip": "warn", ongoing: "neu" };
       out.memo = `<section class="memo"><div class="memo-cover"><div class="memo-cover-top"><div><span class="eyebrow">Investment memo · ${esc(A.holdings?.length || 0)} ETFs · ${esc(fmtDate(res.day))}</span><h2>${wm(M.title || "The investment memo")}</h2>${M.subtitle ? `<p class="memo-sub">${wm(M.subtitle)}</p>` : ""}</div>${ring}</div>
           <div class="memo-nums">${nums}</div>${M.summary ? `<div class="memo-summary">${para(M.summary)}</div>` : ""}${M.conviction_why ? `<div class="small muted">Conviction: ${wm(M.conviction_why)}</div>` : ""}</div>
-        ${M.bull || M.bear ? `<div class="memo-sides">${side("bull", M.bull)}${side("bear", M.bear)}</div>` : ""}
-        <div class="memo-grid">${M.sections.map(card).join("")}</div>
+        ${memoBody(M, wm)}
         ${M.action_plan.length ? `<div class="memo-block"><h3>The action plan</h3><ol class="memo-plan">${M.action_plan.map((a2, i) => `<li><span class="n">${i + 1}</span><div><div class="memo-plan-top"><b>${esc(a2.step)}</b>${a2.when ? `<span class="pill ${WHEN[a2.when] || "neu"}">${esc(a2.when)}</span>` : ""}</div><div class="small">${wm(a2.detail)}</div></div></li>`).join("")}</ol></div>` : ""}
         ${M.watch.length ? `<div class="memo-block"><h3>What to watch</h3><div class="memo-watch">${M.watch.map((w) => `<div><span class="memo-date">${esc(/^\d{4}-\d{2}-\d{2}$/.test(w.date) ? fmtDate(w.date) : w.date)}</span><b>${wm(w.what)}</b><span class="small muted">${wm(w.why)}</span></div>`).join("")}</div></div>` : ""}</section>`; }
     else if (res.writing?.[key]) out.memo = sec("rec-memo", "The investment memo", "", `<div class="notice info"><span>The chief strategist is writing the memo</span></div>`);
@@ -11120,7 +11275,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
         <div class="small" style="margin:6px 0">${c.isBond ? `${esc(EtfStrat.BUCKETS[c.bucket] || "")} · yield ${pct(c.yield, false, 2)} · duration ~${c.e.duration}y · +1pp rates ${pct(c.v?.rates_up_1pp)}` : `<b>${pct(inT, false, 0)}</b> in target industries · <b>${pct(caps.reduce((a, x) => a + x[1], 0), false, 0)}</b> in target companies · ${v.n} holdings (effective ${fix(v.effN, 0)})`}</div>
         ${caps.length ? `<div>${caps.map(([t, x]) => `<span class="chip-s">${esc(t)} ${pct(x, false, 1)}</span>`).join(" ")}</div>` : ""}
         ${!c.isBond ? `<div class="small muted" style="margin-top:4px">${Object.entries(v.ind || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, x]) => `${esc(k)} ${pct(x, false, 0)}`).join(" · ")}</div>` : ""}
-        ${W.etfs?.[c.symbol]?.verdict ? `<p style="margin:8px 0 0"><b>${recRich(W.etfs[c.symbol].verdict, W.etfFacts?.[c.symbol] || "")}</b></p>` : ""}${e?.why ? `<p class="small" style="margin:8px 0 0">${wr(e.why)}</p>` : ""}${e?.watch ? `<div class="small muted" style="margin-top:4px"><b>Sell if:</b> ${wr(e.watch)}</div>` : ""}
+        ${W.etfs?.[c.symbol]?.verdict ? `<p style="margin:8px 0 0"><b>${recRich(W.etfs[c.symbol].verdict, W.etfFacts?.[c.symbol] || "")}</b></p>` : ""}${recVsNow(c.symbol, res, key, W)}${e?.why ? `<p class="small" style="margin:8px 0 0">${wr(e.why)}</p>` : ""}${e?.watch ? `<div class="small muted" style="margin-top:4px"><b>Sell if:</b> ${wr(e.watch)}</div>` : ""}
         <div class="small muted" style="margin-top:6px">${[`cost ${pct(c.expense, false, 2)}`, `$${fix(num(c.info?.assetsUnderManagement) / 1e9, 1)}B`, `yield ${pct(c.yield, false, 1)}`, `vol ${pct(c.q?.vol, false, 0)}`, `beta ${fix(c.q?.beta, 2)}`, `1Y ${pct(c.q?.r1y)}`, `3Y ${pct(c.q?.r3y)}/yr`].join(" · ")}</div>
         <div class="small muted">Found via ${esc(c.via)}${ov ? ` · most overlap: ${esc(ov.a === c.symbol ? ov.b : ov.a)} ${pct(ov.overlap, false, 0)}` : ""}${c.twins?.length ? ` · same as ${esc(c.twins.slice(0, 3).join(", "))}` : ""}</div>
         ${recDeep(c.symbol, res, W)}</div>`; }).join("")}</div>`);
@@ -14717,7 +14872,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   // Tables: every cell knows its column, so a phone can show each row as a card instead of scrolling sideways.
   function stackTables(scope) {
     for (const tr of scope.querySelectorAll("tbody tr:not([data-dg])")) {
-      tr.dataset.dg = "1"; const t = tr.closest("table"); if (!t || !t.closest(ZONE) || t.closest(".cx-mi, .cmdk")) continue;
+      tr.dataset.dg = "1"; const t = tr.closest("table"); if (!t || !t.closest(ZONE) || t.closest(".cx-mi, .cmdk") || t.classList.contains("nostack")) continue; // nostack: narrow tables that fit a phone as they are
       if (t.closest("#macro, #co-macro, #fund-macro, #bond-macro, #bond-shocks, #cmp-macro, #cmp-macroind, #sensitivity")) t.classList.add("cardtable");
       if (!t.__heads) t.__heads = [...t.querySelectorAll("thead tr:last-child th")].map((th) => th.textContent.replace(/\s+/g, " ").trim());
       if (!t.__heads.length) continue; t.classList.add("stackable");

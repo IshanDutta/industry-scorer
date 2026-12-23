@@ -481,14 +481,18 @@ ${text}
 
 Return JSON only:
 {"verdict": "3 sentences: the overall grade and the main reasons",
+ "behaviour": "3-4 sentences: why this portfolio behaves the way it does: what really drives its returns and its swings (the few holdings, industries and companies that matter most), with numbers and ids",
+ "parts": [{"label": "a grade's label exactly as in M2", "why": "2-3 sentences with numbers and ids: why it got this letter (what was measured, against what the goal asks, and what in the portfolio causes it)", "lift": "1-2 sentences: the specific change that would raise it most (name the holdings to cut and the ETFs or industries to add), and what the recommended mix gets"}],
  "strengths": ["2-3 things it does well, with ids"],
  "weaknesses": ["3-5 problems: concentration, industries the runs are bearish on, missing industries they favor, overlap, cost, risk vs the goal; with ids"],
- "fixes": ["3-5 concrete changes, naming the ETFs (E#) and industries (I#) to add, trim or replace"]}`;
+ "fixes": ["3-5 concrete changes, naming the ETFs (E#) and industries (I#) to add, trim or replace, each saying why it beats what it replaces"]}
+One "parts" entry for every grade in M2.`;
   }
   function clean(part, x, idList) {
     const ok = new Set(idList), fix = (s) => String(s || "").replace(/\[([A-Z]{1,2}\d{1,3})\]/g, (m, id) => (ok.has(id) ? m : "")).replace(/\s+([.,;])/g, "$1").trim(), arr = (a, k) => (Array.isArray(a) ? a.slice(0, k) : []);
     if (!x || typeof x !== "object") return null;
-    if (part === "grade") return { verdict: fix(x.verdict), strengths: arr(x.strengths, 4).map(fix), weaknesses: arr(x.weaknesses, 6).map(fix), fixes: arr(x.fixes, 6).map(fix) };
+    if (part === "grade") return { verdict: fix(x.verdict), behaviour: fix(x.behaviour), strengths: arr(x.strengths, 4).map(fix), weaknesses: arr(x.weaknesses, 6).map(fix), fixes: arr(x.fixes, 6).map(fix),
+      parts: arr(x.parts, 12).map((p) => ({ label: String(p?.label || "").slice(0, 80), why: fix(p?.why), lift: fix(p?.lift) })).filter((p) => p.label && (p.why || p.lift)) };
     if (part === "allocation") return { headline: fix(x.headline), thesis: fix(x.thesis), bonds: fix(x.bonds),
       industries: arr(x.industries, 40).map((r) => ({ id: String(r?.id || ""), stance: lc(r?.stance), why: fix(r?.why), risk: fix(r?.risk) })).filter((r) => ok.has(r.id)),
       horizons: Object.fromEntries(["1M", "3M", "6M", "12M"].map((h) => [h, { call: lc(x.horizons?.[h]?.call), why: fix(x.horizons?.[h]?.why) }])),

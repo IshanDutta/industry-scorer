@@ -147,7 +147,8 @@ Return JSON only:
  "risks": [{"risk": "short", "why": "1-2 sentences with numbers", "size": "low | medium | high"}],
  "entry": "1-2 sentences: buy all at once or in stages, given where it sits against its high and its volatility",
  "sell_if": ["2-3 specific, checkable triggers"],
- "alternatives": "1-2 sentences: why this fund over the near-identical ones and other ways to own the same thing named in the facts (or say none were close)"}
+ "alternatives": "1-2 sentences: why this fund over the near-identical ones and other ways to own the same thing named in the facts (or say none were close)"${improving ? `,
+ "vs_current": "2 sentences with numbers: why owning this beats what the client holds today for the same job (name the current holding, H#, it replaces or tops up, and compare record, risk, cost, yield and outlook), or what it adds that today's portfolio lacks"` : ""}}
 2-4 risks.`;
   }
   function clean(x, ids) {
@@ -157,7 +158,7 @@ Return JSON only:
     const cv = Math.round(n(x.conviction));
     return { verdict: fix(x.verdict), conviction: isNum(cv) ? Math.max(1, Math.min(10, cv)) : null, case: fix(x.case), returns: fix(x.returns), edge: fix(x.edge), outlook: fix(x.outlook),
       risks: (Array.isArray(x.risks) ? x.risks.slice(0, 4) : []).map((r) => ({ risk: String(r?.risk || "").slice(0, 120), why: fix(r?.why), size: lvl(r?.size) })).filter((r) => r.risk),
-      entry: fix(x.entry), sell_if: (Array.isArray(x.sell_if) ? x.sell_if.slice(0, 4) : []).map(fix).filter(Boolean), alternatives: fix(x.alternatives) };
+      entry: fix(x.entry), sell_if: (Array.isArray(x.sell_if) ? x.sell_if.slice(0, 4) : []).map(fix).filter(Boolean), alternatives: fix(x.alternatives), vs_current: fix(x.vs_current) };
   }
   const idsOf = (t) => [...new Set([...String(t).matchAll(/^\[([A-Z]{1,2}\d{1,3})\]/gm)].map((m) => m[1]))];
 

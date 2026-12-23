@@ -48,15 +48,40 @@ const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"} ${m}`); if (!c) proce
   if (A) {
     const sub = await pg.$$eval(".ana-nav button", (xs) => xs.map((x) => [x.textContent.trim(), x.classList.contains("on")]));
     ok(sub[0]?.[0] === "Your portfolio" && sub[0][1], "Your portfolio is the first sub-tab and opens first: " + JSON.stringify(sub.map((x) => x[0])));
+    ok(JSON.stringify(sub.map((x) => x[0].replace(/\d+$/, ""))) === JSON.stringify(["Your portfolio", "Overview", "New portfolio", "Opportunities"]), "four sub-tabs: no Macro & foreign affairs or Deep dive");
+    const why = (await pg.textContent("#pf-why").catch(() => "")) || "";
+    ok(/Why it scores \d+/.test(why) && /loses/.test(why) && /To raise it/.test(why), "Why it scores what it does: points lost per grade and what would raise each");
+    ok((await pg.$$("#pf-why .why-row")).length >= 6, "a card for every grade (" + (await pg.$$("#pf-why .why-row")).length + ")");
+    ok(!!(await pg.$("#pf-analysis")), "the full analysis section is there (or says to analyze again)");
+    const sw = await pg.$$eval("#pf-holds details.swap summary", (xs) => xs.map((x) => x.textContent.trim()));
+    ok(sw.length >= 1 && /Why [A-Z]+ is better than [A-Z]+/.test(sw[0]) && /better on/.test(sw[0]), "each replaced holding says why its replacement is better: " + (sw[0] || "").slice(0, 140));
     ok(!!(await pg.$("#pf-card")), "the report card is in it, first");
     const order = await pg.$$eval(".stream > section[id]", (xs) => xs.map((x) => x.id));
-    ok(order[0] === "pf-card" && order.indexOf("pfx-glance") === 1, "the report card, then At a glance: " + order.slice(0, 4).join(", "));
+    ok(order[0] === "pf-card" && order[1] === "pf-why" && order[2] === "pf-analysis" && order[3] === "pfx-glance", "the report card, why it scores what it does, the full analysis, then At a glance: " + order.slice(0, 4).join(", "));
     ok(order.includes("pf-holds") && order.indexOf("pf-holds") > order.indexOf("pfx-alloc"), "what to do with each holding comes after what it owns");
     ok(order.includes("pf-mix"), "you vs the target mix is in it");
     const side = ((await pg.textContent(".shell .sidenav")) || "").replace(/\s+/g, " ");
     ok(/Our verdict/.test(side) && /Each holding/.test(side) && /You vs the target mix/.test(side), "the sidebar lists the new sections: " + side.slice(0, 160));
     await pg.evaluate(() => document.querySelector('.ana-nav [data-pf="ana-sub-overview"]')?.click()); await pg.waitForTimeout(600);
     ok(!(await pg.$("#pfx-glance")), "Overview is still its own sub-tab (without the numbers)");
+    // Overview: what happens to each holding, and why.
+    const ovh = await pg.$$(".ov-hold"); ok(ovh.length >= 3, `Overview lists what happens to each holding (${ovh.length})`);
+    ok(/is better on/.test((await pg.textContent(".ov-grid").catch(() => "")) || ""), "Overview's new ETFs say what they replace and why they're better");
+    ok(/How each ETF was chosen/.test((await pg.textContent(".pf-body")) || ""), "Overview has how it was built (from the old Deep dive)");
+    // New portfolio: the same dashboard on the recommended mix, with the analysis in it.
+    await pg.evaluate(() => document.querySelector('.ana-nav [data-pf="ana-sub-new"]')?.click());
+    for (let i = 0; i < 60 && !(await pg.$("#pfx-glance")); i++) await pg.waitForTimeout(500);
+    await pg.evaluate(() => window.AMS?.foldAll?.(false)); await pg.waitForTimeout(300);
+    ok(!!(await pg.$("#pfx-glance")) && !!(await pg.$("#pf-perf")) && !!(await pg.$("#pfx-alloc")), "New portfolio shows the dashboard (At a glance, Performance, What it owns) for the recommended mix");
+    const nOrder = await pg.$$eval(".stream > section[id]", (xs) => xs.map((x) => x.id));
+    ok(nOrder[0] === "rec-sum" && nOrder.includes("rec-why") && nOrder.includes("pf-holds"), "it leads with the mix and why it scores what it does: " + nOrder.slice(0, 5).join(", "));
+    const nt = (await pg.textContent(".stream")) || "";
+    ok(/today [A-F][+-]? →/.test(nt), "each grade shows today's letter beside the new one");
+    ok(/Replaces:/.test(nt) && /Why [A-Z]+ is better than [A-Z]+/.test(nt), "each ETF says what it replaces and why it's better");
+    ok(/QQQ|SPY/.test(await pg.evaluate(() => document.querySelector("#pfx-glance")?.textContent || "")) === false, "the dashboard is the new mix's, not today's holdings");
+    const nside = ((await pg.textContent(".shell .sidenav")) || "").replace(/\s+/g, " ");
+    ok(/The ETFs/.test(nside) && /The record/.test(nside), "the sidebar lists the mix's sections: " + nside.slice(0, 200));
+    await pg.screenshot({ path: join(OUT, "pf-new-top.png") });
     await pg.evaluate(() => document.querySelector('.ana-nav [data-pf="ana-sub-portfolio"]')?.click()); await pg.waitForTimeout(600);
   } else {
     ok(/Grade this portfolio/.test((await pg.textContent(".pf-body")) || ""), "without an analysis: the button that grades it, then the numbers");
@@ -64,6 +89,7 @@ const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"} ${m}`); if (!c) proce
   }
   const over = await pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); ok(over <= 1, `nothing wider than the phone (${over}px)`);
   await pg.screenshot({ path: join(OUT, `pf-${A ? "with" : "without"}-top.png`) });
+  if (A) { const w = await pg.$("#pf-why"); if (w) await w.screenshot({ path: join(OUT, "pf-why.png") }); const h = await pg.$("#pf-holds"); if (h) { await pg.evaluate(() => document.querySelectorAll("#pf-holds details.swap").forEach((d) => (d.open = true))); await h.screenshot({ path: join(OUT, "pf-holds.png") }); } }
   await pg.setViewportSize({ width: 1300, height: 1000 }); await pg.waitForTimeout(400);
   await pg.screenshot({ path: join(OUT, `pf-${A ? "with" : "without"}-desk.png`) });
   ok(errs.length === 0, "no errors " + JSON.stringify(errs.slice(0, 4)));
