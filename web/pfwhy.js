@@ -120,8 +120,10 @@
   }
 
   // ------------------------------------------------------------------ the full case for each switch
-  const rowsBy = (A) => (A.__rb ||= new Map((A.rows || []).map((r) => [r.name, r])));
-  const heldBy = (A) => (A.__hb ||= new Map([...(A.tgt?.held || []), ...(A.tgt?.avoided || [])].map((h) => [h.name, h])));
+  // Lookups kept beside the analysis, never on it: the page saves analyses as JSON, where a Map comes back as {}.
+  const RB = new WeakMap(), HB = new WeakMap(), memo = (M, A, f) => { let v = M.get(A); if (!v) M.set(A, (v = f())); return v; };
+  const rowsBy = (A) => memo(RB, A, () => new Map((A.rows || []).map((r) => [r.name, r])));
+  const heldBy = (A) => memo(HB, A, () => new Map([...(A.tgt?.held || []), ...(A.tgt?.avoided || [])].map((h) => [h.name, h])));
   /** Industry exposure of a holding (its top industries) or a candidate ETF (its look-through vector), as [[name, weight]]. */
   function exposure(x) {
     if (x?.vec?.ind) return Object.entries(x.vec.ind).filter(([k, w]) => !k.startsWith("(") && w > 0).sort((a, b) => b[1] - a[1]);

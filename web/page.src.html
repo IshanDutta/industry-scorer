@@ -10172,7 +10172,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const rest = (W.review || []).find((r) => r.id === `H${pr.i + 1}`)?.instead;
     return `<details class="swap"${open ? " open" : ""}><summary><b>Why ${esc(cs.b)} instead of ${esc(cs.a)}</b> <span class="small muted">${X?.verdict ? wr(X.verdict) : esc(cs.line)}</span></summary>
       ${cs.also.length ? `<p class="small" style="margin:6px 0"><b>The money is spread:</b> ${esc(cs.a)}'s $${Math.round(cs.amount).toLocaleString("en-US")} goes to ${esc([cs.b, ...cs.also].join(", "))}. Below is ${esc(cs.b)}, the biggest part, count by count; "What the change does to your whole portfolio" shows the rest.</p>` : ""}
-      ${X?.case ? `<div class="prose small">${String(X.case).split(/\n+/).filter(Boolean).map((t) => `<p>${wr(t)}</p>`).join("")}</div>` : ""}
+      ${X?.case ? `<div class="prose small">${String(X.case).split(/\n+/).filter((t) => t.trim()).reduce((o, t) => { const li = /^\s*[-•*]\s+/.test(t); if (li) { if (o.at(-1)?.ul) o.at(-1).ul.push(t.replace(/^\s*[-•*]\s+/, "")); else o.push({ ul: [t.replace(/^\s*[-•*]\s+/, "")] }); } else o.push({ p: t }); return o; }, [])
+        .map((b) => (b.ul ? `<ul class="dlist">${b.ul.map((t) => `<li>${wr(t)}</li>`).join("")}</ul>` : `<p>${wr(b.p)}</p>`)).join("")}</div>` : ""}
       <div class="sw-grid">${counts}</div>
       ${X?.give_up ? `<div class="small"><b>What you give up:</b> ${wr(X.give_up)}</div>` : cs.gives.length ? `<div class="small"><b>What you give up:</b> ${esc(cs.a)} keeps the edge on ${esc(cs.gives.map((g) => g.toLowerCase()).join(", "))}.</div>` : ""}
       ${X?.wrong_if?.length ? `<div class="small"><b>Keeping ${esc(cs.a)} would be right if:</b><ul class="dlist">${X.wrong_if.map((t) => `<li>${wr(t)}</li>`).join("")}</ul></div>` : ""}
