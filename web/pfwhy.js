@@ -119,7 +119,129 @@
     return { byHolding, byEtf };
   }
 
-  const PfWhy = { parts, reason, compare, replacements };
+  // ------------------------------------------------------------------ the full case for each switch
+  // Lookups kept beside the analysis, never on it: the page saves analyses as JSON, where a Map comes back as {}.
+  const RB = new WeakMap(), HB = new WeakMap(), memo = (M, A, f) => { let v = M.get(A); if (!v) M.set(A, (v = f())); return v; };
+  const rowsBy = (A) => memo(RB, A, () => new Map((A.rows || []).map((r) => [r.name, r])));
+  const heldBy = (A) => memo(HB, A, () => new Map([...(A.tgt?.held || []), ...(A.tgt?.avoided || [])].map((h) => [h.name, h])));
+  /** Industry exposure of a holding (its top industries) or a candidate ETF (its look-through vector), as [[name, weight]]. */
+  function exposure(x) {
+    if (x?.vec?.ind) return Object.entries(x.vec.ind).filter(([k, w]) => !k.startsWith("(") && w > 0).sort((a, b) => b[1] - a[1]);
+    return (x?.industries || []).filter((g) => g.weight > 0).map((g) => [g.name, g.weight]);
+  }
+  /**
+   * What an exposure adds up to through the industry runs: the 12-month expectation and conviction, the chance of a
+   * rise, the bull and bear moves, valuation against each industry's own history, quality and growth, the share in the
+   * runs' target industries and in industries they avoid. Weighted over the covered part.
+   */
+  function profile(A, ex) {
+    const rb = rowsBy(A), hb = heldBy(A); let cov = 0; const acc = {};
+    const add = (k, v, w) => { if (isNum(v)) { acc[k] = (acc[k] || 0) + v * w; acc[k + "_w"] = (acc[k + "_w"] || 0) + w; } };
+    let inT = 0, inAvoid = 0;
+    for (const [name, w] of ex) { const r = rb.get(name), h = hb.get(name); if (!r && !h) continue; cov += w;
+      if (h && !h.avoided && h.target > 0) inT += w; if (h?.avoided) inAvoid += w;
+      add("exp12", r?.exp12, w); add("z", h?.z ?? r?.z, w); add("p_up", r?.p_up, w); add("pe_pct", r?.pe_pct, w); add("fwd_pe", r?.fwd_pe > 0 && r.fwd_pe < 200 ? r.fwd_pe : NaN, w);
+      add("roe", r?.roe, w); add("opm", r?.opm, w); add("eps_growth", isNum(r?.eps_growth) && Math.abs(r.eps_growth) < 5 ? r.eps_growth : NaN, w); add("bull", r?.bull?.move, w); add("bear", r?.bear?.move, w); add("vol", r?.vol, w); }
+    const g = (k) => (acc[k + "_w"] > 0 ? acc[k] / acc[k + "_w"] : NaN), tot = ex.reduce((a, [, w]) => a + w, 0) || 1;
+    return { cov: cov / tot, inT: inT / tot, inAvoid: inAvoid / tot, exp12: g("exp12"), z: g("z"), p_up: g("p_up"), pe_pct: g("pe_pct"), fwd_pe: g("fwd_pe"), roe: g("roe"), opm: g("opm"), eps_growth: g("eps_growth"), bull: g("bull"), bear: g("bear"), vol: g("vol") };
+  }
+  const cosine = (a, b) => { const m = new Map(a); let d = 0, na = 0, nb = 0; for (const [, w] of a) na += w * w; for (const [k, w] of b) { nb += w * w; d += w * (m.get(k) || 0); } return na && nb ? d / Math.sqrt(na * nb) : 0; };
+  /**
+   * The switches in a version: each current holding it trims, replaces or sells (code's action, or the review's), paired
+   * with the ETF in the version that does the same job most closely (the most alike by industries; for a bond-free
+   * holding never a bond fund), else the one the review names, else the code's alternative.
+   */
+  function pairs(A, key, review = []) {
+    const sel = A.sels?.[key], held = (A.cands || []).map((c, i) => ({ c, w: sel?.w?.[i] || 0 })).filter((x) => x.w > 0), rv = new Map((review || []).map((r) => [r.id, r]));
+    return (A.holdings || []).map((h, i) => { const r = rv.get(`H${i + 1}`), act = h.broad ? "replace" : r?.action || h.action; if (!["trim", "replace", "sell"].includes(act)) return null;
+      const ex = exposure(h), best = held.filter((x) => !x.c.isBond && x.c.symbol !== h.ticker).map((x) => ({ x, sim: cosine(ex, exposure(x.c)) })).sort((a, b) => b.sim - a.sim)[0];
+      const namedAll = [...new Set([...String(r?.instead || "").matchAll(/\b([A-Z]{2,5})\b/g)].map((m) => m[1]).filter((t) => held.some((x) => x.c.symbol === t) && t !== h.ticker))], named = namedAll[0];
+      // The review's choice first (what the portfolio manager meant the money to buy), then the most alike ETF.
+      const sym = named || (best && best.sim >= 0.3 ? best.x.c.symbol : held.some((x) => x.c.symbol === h.alternative?.symbol) ? h.alternative.symbol : best?.x.c.symbol);
+      // A broad fund's money is spread over several ETFs: the others are named so the case says so (also).
+      return sym ? { h, i, act, sym, sim: best?.sim || 0, w: held.find((x) => x.c.symbol === sym)?.w || 0, also: namedAll.filter((t) => t !== sym) } : null; }).filter(Boolean);
+  }
+  const P = (s, k) => s?.periods?.find((q) => q.k === k)?.ret, Y = (s, y) => s?.years?.find((q) => q.year === y)?.ret;
+  const top3 = (ex, A) => ex.slice(0, 3).map(([n, w]) => `${n} ${pc(w, 0)}${rowsBy(A).get(n)?.call12 ? ` (${rowsBy(A).get(n).call12})` : ""}`).join(", ");
+  const whyInd = (A, name) => { const h = heldBy(A).get(name); if (!h?.reasons?.length) return ""; const rs = h.reasons.slice().sort((a, b) => Math.abs(b.pts) - Math.abs(a.pts)).slice(0, 3);
+    return `${h.avoided ? "the runs avoid it" : `the runs ${h.target > h.market ? "overweight" : "hold"} it`}: ${rs.map((r) => `${r.label} ${r.pts >= 0 ? "for" : "against"}`).join(", ")}`; };
+  const edge = (va, vb, dir, tol) => (isNum(va) && isNum(vb) && Math.abs(va - vb) > tol ? ((dir === "up" ? vb > va : vb < va) ? "b" : "a") : isNum(vb) && !isNum(va) ? null : null);
+  /**
+   * The case for one switch, count by count, from the analysis's numbers: what each really owns, the runs' outlook and
+   * why they like or avoid those industries, valuation, quality and growth, concentration and overlap, risk on its own
+   * and inside the portfolio, the record, and income and cost on the money moved. Each count: {name, a, b, edge}.
+   */
+  function swapCase(A, key, pr) {
+    const h = pr.h, c = (A.cands || []).find((x) => x.symbol === pr.sym), d = A.deep?.[pr.sym] || {}; if (!c) return null;
+    const exA = exposure(h), exB = exposure(c), pa = profile(A, exA), pb = profile(A, exB), sa = h.stats, sb = d.stats || c.stats;
+    const total = A.current?.total || A.pf?.amount || 10000, amt = h.weight * total, V = A.pf?.versions?.[key], rk = V?.risk?.rows?.find((x) => x.symbol === pr.sym);
+    const ovA = Math.max(0, ...(A.current?.ach?.pairs || []).filter((x) => x.a === h.ticker || x.b === h.ticker).map((x) => x.overlap), h.broad ? A.current?.maxOverlap || 0 : 0);
+    const ovB = Math.max(0, ...(A.views?.[key]?.ach?.pairs || []).filter((x) => x.a === pr.sym || x.b === pr.sym).map((x) => x.overlap));
+    const big = (A.current?.ach?.stocks || [])[0], bigB = (A.views?.[key]?.ach?.stocks || [])[0];
+    const nA = h.type === "stock" ? 1 : NaN, nB = c.vec?.n, effB = c.vec?.effN;
+    const L = [];
+    L.push({ name: "What it really owns", a: h.type === "stock" ? `one company, in ${exA[0]?.[0] || "its industry"}${rowsBy(A).get(exA[0]?.[0])?.call12 ? ` (the runs: ${rowsBy(A).get(exA[0][0]).call12})` : ""}` : top3(exA, A),
+      b: top3(exB, A), sub: `in the runs' target industries: ${pc(pa.inT, 0)} against ${pc(pb.inT, 0)}${pa.inAvoid > 0.02 || pb.inAvoid > 0.02 ? `; in industries they avoid: ${pc(pa.inAvoid, 0)} against ${pc(pb.inAvoid, 0)}` : ""}`, edge: edge(pa.inT - pa.inAvoid, pb.inT - pb.inAvoid, "up", 0.05) });
+    L.push({ name: "The runs' outlook", a: `${sg(pa.exp12)} expected over 12 months, ${isNum(pa.p_up) ? Math.round(pa.p_up) + "% chance of a rise" : "—"}, conviction ${isNum(pa.z) ? (pa.z >= 0 ? "+" : "") + pa.z.toFixed(2) : "—"}`,
+      b: `${sg(pb.exp12)} expected, ${isNum(pb.p_up) ? Math.round(pb.p_up) + "% chance of a rise" : "—"}, conviction ${isNum(pb.z) ? (pb.z >= 0 ? "+" : "") + pb.z.toFixed(2) : "—"}`, sub: isNum(pa.bull) && isNum(pb.bull) ? `bull / bear: ${sg(pa.bull, 0)} / ${sg(pa.bear, 0)} against ${sg(pb.bull, 0)} / ${sg(pb.bear, 0)}` : "", edge: edge(pa.exp12, pb.exp12, "up", 0.5) });
+    // Why: the industry that weighs on the holding most (its least-liked big one) against the one the replacement leans on most.
+    const zOf = (n) => heldBy(A).get(n)?.z ?? rowsBy(A).get(n)?.z ?? 0, big4 = (ex) => ex.slice(0, 4).filter(([, w]) => w >= 0.05);
+    const drag = big4(exA).sort((x, y) => zOf(x[0]) - zOf(y[0]))[0] || exA[0], draw = big4(exB).sort((x, y) => zOf(y[0]) * y[1] - zOf(x[0]) * x[1])[0] || exB[0];
+    const wa = drag ? whyInd(A, drag[0]) : "", wb = draw ? whyInd(A, draw[0]) : "";
+    if (wa || wb) L.push({ name: "Why the runs feel that way", a: wa ? `${drag[0]} (${pc(drag[1], 0)} of it): ${wa}` : "—", b: wb ? `${draw[0]} (${pc(draw[1], 0)} of it): ${wb}` : "—", edge: edge(pa.z, pb.z, "up", 0.1) });
+    L.push({ name: "Valuation", a: `${isNum(pa.fwd_pe) ? `forward P/E ${pa.fwd_pe.toFixed(1)}, ` : ""}${isNum(pa.pe_pct) ? `${ord(Math.round(pa.pe_pct * 100))} percentile of its own history` : "—"}`, b: `${isNum(pb.fwd_pe) ? `forward P/E ${pb.fwd_pe.toFixed(1)}, ` : ""}${isNum(pb.pe_pct) ? `${ord(Math.round(pb.pe_pct * 100))} percentile` : "—"}`, sub: "lower = cheaper than usual", edge: edge(pa.pe_pct, pb.pe_pct, "down", 0.1) });
+    L.push({ name: "Quality and growth", a: `return on equity ${pc(pa.roe, 0)}, margin ${pc(pa.opm, 0)}, earnings growth ${pc(pa.eps_growth, 0)}`, b: `return on equity ${pc(pb.roe, 0)}, margin ${pc(pb.opm, 0)}, earnings growth ${pc(pb.eps_growth, 0)}${isNum(c.quality) ? `; its companies rank ${c.quality}/100 for this goal` : ""}`, edge: edge(pa.roe, pb.roe, "up", 0.03) });
+    L.push({ name: "Concentration and overlap", a: `${h.type === "stock" ? "a single stock" : "a fund"}${ovA > 0.15 ? `; shares ${pc(ovA, 0)} of its stocks with another holding` : ""}${big && (h.ticker === big.symbol || h.broad) ? `; today's largest look-through stock is ${big.symbol} at ${pc(big.weight)}` : ""}`,
+      b: `${isNum(nB) ? `${nB} holdings` : "a fund"}${isNum(effB) ? ` (about ${Math.round(effB)} effective)` : ""}${ovB > 0 ? `; overlaps ${pc(ovB, 0)} with the closest fund in the new mix` : ""}${bigB ? `; the new mix's largest stock is ${bigB.symbol} at ${pc(bigB.weight)}` : ""}`, edge: edge(h.type === "stock" ? 1 : ovA, h.type === "stock" ? (effB > 1 ? 0 : 1) : ovB, "down", 0.05) });
+    L.push({ name: "Risk on its own", a: `volatility ${pc(sa?.risk?.vol, 0)}, beta ${isNum(sa?.risk?.beta) ? sa.risk.beta.toFixed(2) : "—"}, worst drop ${pc(sa?.drawdown?.depth, 0)}, ${isNum(Y(sa, 2022)) ? `2022 ${sg(Y(sa, 2022) * 100, 0)}` : ""}`,
+      b: `volatility ${pc(sb?.risk?.vol, 0)}, beta ${isNum(sb?.risk?.beta) ? sb.risk.beta.toFixed(2) : "—"}, worst drop ${pc(sb?.drawdown?.depth, 0)}, ${isNum(Y(sb, 2022)) ? `2022 ${sg(Y(sb, 2022) * 100, 0)}` : ""}`, edge: edge(sa?.risk?.vol, sb?.risk?.vol, "down", 0.02) });
+    L.push({ name: "Risk inside the portfolio", a: `${pc(h.weight, 0)} of today's money, in a portfolio with ${pc(A.current?.bonds || 0, 0)} in bonds and ${pc(A.current?.vol, 1)} volatility`,
+      b: `${pc(pr.w, 1)} of the new mix${rk ? `, ${pc(rk.contrib, 0)} of its risk` : ""}, next to ${pc(A.views?.[key]?.bonds, 0)} in bonds: the mix runs ${pc(A.sels?.[key]?.vol, 1)} volatility`, edge: edge(A.current?.vol, A.sels?.[key]?.vol, "down", 0.005) });
+    L.push({ name: "The record", a: `3 years ${sg(P(sa, "3Y") * 100)} a year, 5 years ${sg(P(sa, "5Y") * 100)}; ahead of the S&P 500 in ${pc(sa?.rolling?.beat, 0)} of rolling 12 months`,
+      b: `3 years ${sg(P(sb, "3Y") * 100)} a year, 5 years ${sg(P(sb, "5Y") * 100)}; ahead in ${pc(sb?.rolling?.beat, 0)}`, sub: "the record only; the outlook above is what the runs expect next", edge: edge(P(sa, "3Y"), P(sb, "3Y"), "up", 0.01) });
+    const netA = (h.yield || 0) - (h.expense || 0), netB = (c.yield || 0) - (c.expense || 0);
+    L.push({ name: `Income and cost on the ${usd0(amt)} moved`, a: `pays ${usd0(amt * (h.yield || 0))} a year, costs ${usd0(amt * (h.expense || 0))}`, b: `pays ${usd0(amt * (c.yield || 0))}, costs ${usd0(amt * (c.expense || 0))}`, edge: edge(netA, netB, "up", 0.0005) });
+    const wins = L.filter((x) => x.edge === "b").map((x) => x.name), gives = L.filter((x) => x.edge === "a").map((x) => x.name);
+    return { a: h.ticker, b: pr.sym, act: pr.act, weight: h.weight, amount: amt, rows: L, wins, gives, pa, pb, also: pr.also || [],
+      line: `${pr.sym} wins ${wins.length} of ${L.length} counts${wins.length ? ` (${wins.slice(0, 4).map((x) => x.toLowerCase()).join(", ")}${wins.length > 4 ? "…" : ""})` : ""}${gives.length ? `; ${h.ticker} keeps the edge on ${gives.map((x) => x.toLowerCase()).join(", ")}` : ""}.` };
+  }
+  /** What the whole change does to the portfolio, today against the version, measure by measure. */
+  function impact(A, key) {
+    const C = A.current, V = A.views?.[key], S = A.sels?.[key], g0 = A.grades?.current, g1 = A.grades?.[key]; if (!C || !V) return null;
+    const total = C.total || A.pf?.amount || 10000, ex0 = Object.entries(C.vec?.ind || {}).filter(([k]) => !k.startsWith("(")), ex1 = Object.entries((A.pf?.versions?.[key]?.holdings || []).reduce((m, x) => { const c = (A.cands || []).find((y) => y.symbol === x.symbol); for (const [k, w] of Object.entries(c?.vec?.ind || {})) if (!k.startsWith("(")) m[k] = (m[k] || 0) + w * x.w; return m; }, {}));
+    const p0 = profile(A, ex0), p1 = profile(A, ex1), st = (x, l) => x?.episodes?.find((e) => e.label === l)?.ret;
+    const T0 = A.pf?.current?.track, T1 = A.pf?.versions?.[key]?.track;
+    const M = [["Grade", g0 ? `${g0.letter} (${Math.round(g0.score)})` : "—", g1 ? `${g1.letter} (${Math.round(g1.score)})` : "—", edge(g0?.score, g1?.score, "up", 1)],
+      ["Volatility (the goal's ceiling " + pc(A.goalFull?.vol, 0) + ")", pc(C.vol), pc(S?.vol), edge(C.vol, S?.vol, "down", 0.003)],
+      ["Worst drop in 5 years", pc(T0?.drawdown?.depth), pc(T1?.drawdown?.depth), edge(T0?.drawdown?.depth, T1?.drawdown?.depth, "up", 0.01)],
+      ["COVID crash (Feb–Mar 2020)", pc(st(C.stress, "COVID crash")), pc(st(V.stress, "COVID crash")), edge(st(C.stress, "COVID crash"), st(V.stress, "COVID crash"), "up", 0.01)],
+      ["2022 rate shock", pc(st(C.stress, "2022 rate shock")), pc(st(V.stress, "2022 rate shock")), edge(st(C.stress, "2022 rate shock"), st(V.stress, "2022 rate shock"), "up", 0.01)],
+      ["Bonds (the goal's band " + (A.goalFull?.bonds ? `${pc(A.goalFull.bonds[0], 0)}–${pc(A.goalFull.bonds[1], 0)}` : "—") + ")", pc(C.bonds || 0, 0), pc(V.bonds, 0), null],
+      ["In the runs' target industries", pc(p0.inT, 0), pc(p1.inT, 0), edge(p0.inT, p1.inT, "up", 0.03)],
+      ["In industries the runs avoid", pc(p0.inAvoid, 0), pc(p1.inAvoid, 0), edge(p0.inAvoid, p1.inAvoid, "down", 0.03)],
+      ["The runs' 12-month expectation (stocks)", sg(p0.exp12), sg(p1.exp12), edge(p0.exp12, p1.exp12, "up", 0.3)],
+      ["Valuation (P/E percentile of its own history)", isNum(p0.pe_pct) ? ord(Math.round(p0.pe_pct * 100)) : "—", isNum(p1.pe_pct) ? ord(Math.round(p1.pe_pct * 100)) : "—", edge(p0.pe_pct, p1.pe_pct, "down", 0.05)],
+      ["Largest single stock", C.ach?.stocks?.[0] ? `${C.ach.stocks[0].symbol} ${pc(C.ach.stocks[0].weight)}` : "—", V.ach?.stocks?.[0] ? `${V.ach.stocks[0].symbol} ${pc(V.ach.stocks[0].weight)}` : "—", edge(C.ach?.stocks?.[0]?.weight, V.ach?.stocks?.[0]?.weight, "down", 0.01)],
+      ["Most overlap between two funds", pc(C.maxOverlap, 0), pc(Math.max(0, ...(V.ach?.pairs || []).map((x) => x.overlap)), 0), edge(C.maxOverlap, Math.max(0, ...(V.ach?.pairs || []).map((x) => x.overlap)), "down", 0.03)],
+      ["Income a year", usd0(total * (C.yield || 0)), usd0(total * (V.yield || 0)), edge(C.yield, V.yield, "up", 0.001)],
+      ["Cost a year", usd0(total * (C.cost || 0)), usd0(total * (V.cost || 0)), edge(C.cost, V.cost, "down", 0.0003)]];
+    const rows = M.map(([label, a, b, e]) => ({ label, a, b, edge: e }));
+    return { rows, better: rows.filter((r) => r.edge === "b").length, worse: rows.filter((r) => r.edge === "a").map((r) => r.label) };
+  }
+  const ord = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
+  const usd0 = (v) => (isNum(v) ? `$${Math.round(v).toLocaleString("en-US")}` : "—");
+  /** The facts one switch's analyst writes from (S#), built from swapCase and impact. */
+  function swapFacts(A, key, cs) {
+    const L = [`[S1] The switch: ${cs.act} ${cs.a} (${pc(cs.weight, 1)} of today's portfolio, ${usd0(cs.amount)}) for ${cs.b}, which the recommended mix holds${cs.also?.length ? `; the rest of the money is spread over ${cs.also.join(", ")}, so judge the switch against the whole new mix (the last S# lines), not ${cs.b} alone` : ""}.`];
+    cs.rows.forEach((r) => L.push(`[S${L.length + 1}] ${r.name}: ${cs.a} — ${r.a}; ${cs.b} — ${r.b}${r.sub ? ` (${r.sub})` : ""}.`));
+    const im = impact(A, key); if (im) L.push(`[S${L.length + 1}] The whole change, today → the recommended mix: ${im.rows.map((r) => `${r.label} ${r.a} → ${r.b}`).join("; ")}.`);
+    const scen = (name) => { const r = rowsBy(A).get(name); return r?.bull?.text ? `${name}: bull ${r.bull.p}% (${sg(r.bull.move, 0)}): ${r.bull.text} Base ${r.base?.p}% (${sg(r.base?.move, 0)}). Bear ${r.bear?.p}% (${sg(r.bear?.move, 0)}): ${r.bear?.text}` : ""; };
+    const sa = scen(exposure(A.holdings.find((x) => x.ticker === cs.a) || {})[0]?.[0]), sb = scen(exposure((A.cands || []).find((x) => x.symbol === cs.b) || {})[0]?.[0]);
+    if (sa) L.push(`[S${L.length + 1}] The runs' scenarios for ${cs.a}'s main industry, ${sa}`); if (sb && sb !== sa) L.push(`[S${L.length + 1}] The runs' scenarios for ${cs.b}'s main industry, ${sb}`);
+    return L.join("\n");
+  }
+
+  const PfWhy = { parts, reason, compare, replacements, pairs, profile, swapCase, impact, swapFacts };
   if (typeof module !== "undefined" && module.exports) module.exports = PfWhy;
   else root.PfWhy = PfWhy;
 })(typeof window !== "undefined" ? window : globalThis);

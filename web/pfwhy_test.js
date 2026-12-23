@@ -28,4 +28,36 @@ const R = W.replacements(A, "improved", [{ id: "H1", action: "replace", instead:
 ok(R.byHolding.get("QQQ") === "VGT" && JSON.stringify(R.byEtf.get("VGT")) === '["QQQ"]' && !R.byHolding.has("SCHD"), "replacements: the review's first held ETF, kept holdings left out");
 const R2 = W.replacements(A, "improved", []);
 ok(R2.byHolding.get("QQQ") === "VGT", "without a review: the code's alternative");
+
+// The switch, count by count, and the whole portfolio before and after (a small analysis built for it).
+const B = {
+  goalFull: { label: "Balanced", vol: 0.14, bonds: [0.2, 0.43] },
+  holdings: [{ ticker: "QQQ", weight: 0.6, expense: 0.002, yield: 0.005, mu: 0.05, action: "replace", broad: true, industries: [{ name: "Software", weight: 0.6 }, { name: "Chips", weight: 0.4 }], stats: { periods: P(0.1, 0.18, 0.12), risk: { vol: 0.22, beta: 1.3 }, drawdown: { depth: -0.35 } } },
+    { ticker: "SCHD", weight: 0.4, expense: 0.0006, yield: 0.031, mu: 0.04, action: "keep", industries: [{ name: "Banks", weight: 1 }], stats: { periods: P(0.05, 0.08, 0.1), risk: { vol: 0.15 } } }],
+  cands: [{ symbol: "SMH", expense: 0.0035, yield: 0.003, mu: 0.09, vec: { ind: { Chips: 0.95, Software: 0.05 } }, stats: { periods: P(0.3, 0.37, 0.24), risk: { vol: 0.41, beta: 2.06 }, drawdown: { depth: -0.45 } } },
+    { symbol: "SHY", expense: 0.0015, yield: 0.04, mu: 0.03, bond: true, vec: { ind: { "(cash)": 1 } } }, { symbol: "SCHD", vec: { ind: { Banks: 1 } } }],
+  sels: { improved: { w: [0.3, 0.3, 0.4], vol: 0.12 } },
+  grades: { current: { score: 50, letter: "D", parts: {} }, improved: { score: 80, letter: "B+", parts: {} } },
+  rows: [{ name: "Software", exp12: -0.02, z: -0.5, p_up: 0.45, pe_pct: 0.8, fwd_pe: 30, roe: 0.3, opm: 0.3 }, { name: "Chips", exp12: 0.1, z: 0.6, p_up: 0.62, pe_pct: 0.1, fwd_pe: 12, roe: 0.4, opm: 0.5 }, { name: "Banks", exp12: 0.03, z: 0.1 }],
+  tgt: { held: [{ name: "Chips", target: 0.3, reasons: [{ label: "valuation vs its history", pts: 1 }] }], avoided: [{ name: "Software", target: 0, reasons: [{ label: "valuation vs its history", pts: -1 }] }] },
+  current: { vec: { ind: { Software: 0.36, Chips: 0.24, Banks: 0.4 } }, vol: 0.18, bonds: 0, yield: 0.0154, cost: 0.0014 },
+  views: { improved: { bonds: 0.3, yield: 0.0223, cost: 0.0025 } },
+  pf: { current: { track: {} }, versions: { improved: { track: {} } } },
+};
+const pr = W.pairs(B, "improved", [{ id: "H1", action: "replace", instead: "SMH (30%) and SHY" }]);
+ok(pr.length === 1 && pr[0].h.ticker === "QQQ" && pr[0].sym === "SMH", "pairs: the review's ETF, kept holdings left out: " + JSON.stringify(pr.map((x) => [x.h.ticker, x.sym])));
+const pr2 = W.pairs(B, "improved", []);
+ok(pr2[0]?.sym === "SMH", "pairs without a review: the most alike ETF, never the bond fund");
+const cs = W.swapCase(B, "improved", pr[0]);
+ok(cs && cs.rows.length >= 6, "swapCase: several counts, not just returns: " + cs?.rows.map((r) => r.name));
+ok(cs.rows.some((r) => /own/i.test(r.name)) && cs.rows.some((r) => /valuation/i.test(r.name)) && cs.rows.some((r) => /inside the portfolio/i.test(r.name)), "swapCase: what it owns, valuation and risk inside the portfolio are counted");
+ok(cs.rows.find((r) => /valuation/i.test(r.name)).edge === "b", "cheaper industries give the replacement the valuation count");
+ok(cs.rows.find((r) => r.name === "Risk on its own").edge === "a", "the riskier replacement loses risk on its own (honest)");
+ok(/SMH wins \d+ of \d+/.test(cs.line) && /QQQ keeps the edge on/.test(cs.line), "the line says what each side wins: " + cs.line);
+const im = W.impact(B, "improved");
+ok(im && im.rows.some((r) => /grade/i.test(r.label)) && im.rows.find((r) => /grade/i.test(r.label)).edge === "b", "impact: the grade goes up");
+ok(im.rows.find((r) => /volatility/i.test(r.label))?.edge === "b", "impact: the mix's volatility falls even though SMH alone is riskier");
+ok(im.worse.some((x) => /cost/i.test(x)), "impact: higher cost shows as worse: " + im.worse);
+const sf = W.swapFacts(B, "improved", cs);
+ok(/\[S1\]/.test(sf) && sf.split("\n").length >= 8, "swapFacts: numbered fact lines for the analyst");
 console.log(fails ? `${fails} failed` : "pfwhy: all passed"); process.exitCode = fails ? 1 : 0;
