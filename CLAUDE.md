@@ -56,8 +56,23 @@ prompts keep `trimC`. It only decorates the DOM the app renders and is skipped i
   - Income and costs; Wall Street on its biggest companies.
   - Prices are read from mid-2007 for the stress test. `pfLoad` also reads the 60 biggest companies inside the funds and each
     fund's 25 biggest (`pfInfo`: FMP profile and ratios, kept a week) so industries, regions and valuation are placed company by company. The old Analysis tab (`pfFundTab`, the fund pipeline) is no longer shown.
-- **What to change**'s other sub-tabs = the older analysis (Overview, New portfolio, Opportunities, Macro, Deep dive: grade, recommended mix, new ETFs). Only the first version is written (on
-  GitHub or here); the others are written when picked.
+- **What to change** has four sub-tabs (Dec 2026; Macro & foreign affairs and Deep dive were folded in):
+  - **Your portfolio**: the dashboard above with, first, the report card, **Why it scores what it does** (`scoreWhyView`,
+    `web/pfwhy.js` `PfWhy.parts`: each grade's points earned and lost, worst first, why, and what would raise it; the
+    strategist's written `verdict.parts` replace code's reasons, `verdict.behaviour` says why it behaves as it does) and
+    **Your portfolio, analyzed** (`curMemoView`: `PfDeep.curMemoPrompt`, a full memo of today's holdings, written with
+    the first version as `write.improved.curMemo`); each replaced holding has **Why X is better than Y** (`swapBox`:
+    the review's `better` and `PfWhy.compare`, measure by measure, with trade-offs); then its macro and foreign affairs
+    (`intelParts(A, "current")`: big picture, macro, world, trade, regulation, disagreements, calendar).
+  - **Overview**: as before, with each holding's action and why the replacement is better, each new ETF's "Replaces …"
+    line, then how each ETF was chosen and how it was built (from the old Deep dive).
+  - **New portfolio** (`recNewTab`): the same dashboard on the recommended mix's own prices (`recVirtual`, `pfVirtData`
+    → `pfFetch`, the loader shared with the active portfolio), with the version and its case, why it scores what it does
+    against today's (grade by grade), the memo, each ETF with what it replaces and why it's better (`recVsNow`: the
+    analyst's `vs_current` and `PfWhy.compare`), the industry distribution, risks and macro (`intelParts(A, "new")`),
+    the bonds, what changes, the record, the projection, the horizons and the plan.
+  - **Opportunities**: the desk, then the runs' opportunities.
+  Only the first version is written (on GitHub or here); the others are written when picked.
 - **Editor**: weights (or amounts) only; no shares, average cost or "bought on" (saving drops shares and avg cost).
 - **Ticker boxes** everywhere (portfolio editor, rebalance, Companies, Compare, Funds) share one search (`bindTickerBox`,
   `cmpLive`: FMP symbol and name search plus EODHD's, which knows the mutual funds FMP doesn't). Search calls get their

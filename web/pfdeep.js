@@ -169,7 +169,7 @@
     add(`The mix: ${A.holdings.map((h) => `${h.symbol} ${pp(h.w)}`).join(", ")}. Grade ${extra.grade || "n/a"}${extra.curGrade ? ` (today's portfolio ${extra.curGrade})` : ""}; cost ${pp(extra.cost, 2)} a year; yield ${pp(extra.yield, 2)}; amount ${usd(extra.amount)}.`);
     const tr = (x, who) => { if (!x) return; add(`${who}, held at these weights since ${x.first} (dividends reinvested; S&P 500 in brackets): ${x.periods.map((p) => `${p.k} ${pc(p.ret)} [${pc(p.spy)}]`).join(", ")}. By year: ${x.years.map((y) => `${y.year}${y.partial ? " so far" : ""} ${pc(y.ret)} [${pc(y.spy)}]`).join(", ")}.`);
       add(`${who} risk over 3 years: volatility ${pp(x.risk.vol)}, Sharpe ${f1(x.risk.sharpe, 2)}, beta ${f1(x.risk.beta, 2)}, up/down capture ${pp(x.risk.up_capture, 0)}/${pp(x.risk.down_capture, 0)}, beat the S&P 500 in ${pp(x.risk.months_beat, 0)} of months. Worst drawdown in 5 years ${pc(x.drawdown.depth)} (${x.drawdown.peak} to ${x.drawdown.trough}${x.drawdown.recovered ? `, recovered ${x.drawdown.recovered}` : ", not yet recovered"}). Rolling 12 months: worst ${pc(x.rolling?.worst)}, median ${pc(x.rolling?.median)}, best ${pc(x.rolling?.best)}, ahead of the S&P 500 in ${pp(x.rolling?.beat, 0)}.`); };
-    tr(s, "The recommended mix"); tr(cur?.track, "Today's portfolio");
+    tr(s, extra.who || "The recommended mix"); tr(cur?.track, "Today's portfolio");
     if (A.risk?.rows?.length) add(`Where the risk comes from (share of the mix's variance; volatility ${pp(A.risk.vol)}, diversification ratio ${f1(A.risk.diversification, 2)}): ${A.risk.rows.map((r) => `${r.symbol} ${pp(r.contrib, 0)} (weight ${pp(r.weight, 0)}, vol ${pp(r.vol, 0)}, correlation to the mix ${f1(r.corr_mix, 2)})`).join("; ")}.`);
     const pr = A.projection;
     if (pr) for (const h of Object.values(pr.horizons)) add(`Projection ${h.years} year${h.years > 1 ? "s" : ""} (${pr.paths} simulated paths from ${pr.months} real months, expected ${pp(pr.mu)} a year vs the S&P 500's ${pp(pr.muS)}): ${usd(pr.amount)} becomes ${usd(h.p50)} in the middle case (${pc(h.median_annual)} a year), ${usd(h.p25)} to ${usd(h.p75)} half the time, ${usd(h.p5)} in the worst 5% and ${usd(h.p95)} in the best 5%. Chance of a loss ${pp(h.p_loss, 0)}, of beating the S&P 500 ${pp(h.p_beat, 0)}, of a 20% fall along the way ${pp(h.p_fall20, 0)}.`);
@@ -214,6 +214,35 @@ ${sec("What would change the view", "1-2 paragraphs")}],
  "conviction": 1-10,
  "conviction_why": "one sentence"}
 4-7 action steps, 5-8 watch items.`;
+  }
+  /**
+   * The full analysis of today's portfolio (Your portfolio): why it scores what it does, what drives it, each holding's
+   * job, the record, the macro and world it is exposed to, and what would lift it. Same shape as memoClean's.
+   */
+  function curMemoPrompt(goal, facts) {
+    const sec = (title, what) => `  {"title": "${title}", "headline": "one sentence: the point of this section", "points": ["3-5 bullets, each one specific fact with its number and id"], "body": "${what}", "stats": [{"label": "short", "value": "a number from the facts"}]}`;
+    return `You are the chief investment strategist analyzing a client's CURRENT portfolio for a ${goal.label.toLowerCase()} goal (horizon ${goal.horizonLabel || goal.horizon}). Code graded it (M2) and the industry runs' research is below. Your job is to explain it properly: why it scores what it does, why it behaves the way it does, what each holding really contributes, what it is exposed to, and exactly what would make it better. Do not change the grades or invent numbers.
+
+Write for a sharp investor who wants depth: specific, quantitative, plain English, no filler. Every claim cites fact ids in brackets like [P3], [H2], [I2] or [M2]; use only ids that appear below. Past returns don't guarantee future ones: weigh the record against the runs' forward view.
+
+Facts:
+${facts}
+
+Each section has a one-sentence headline, 3-5 bullet points (one fact each, with its number), a body of full paragraphs separated by \\n, and 1-3 stats (label and value taken from the facts).
+Return JSON only:
+{"title": "a sharp one-line title for this portfolio as it stands",
+ "subtitle": "one sentence: what it is, in effect",
+ "summary": "6-8 sentences: the grade and the two or three things that set it, how it has done and why, what it is really betting on, its biggest risk, and the most valuable change",
+ "bull": {"case": "2 sentences: what has to go right for it as it is", "points": ["3 bullets with numbers"]},
+ "bear": {"case": "2 sentences: what goes wrong for it as it is", "points": ["3 bullets with numbers"]},
+ "sections": [
+${sec("Why it scores what it does", "2-3 paragraphs: each weak grade and its cause in the holdings, the strong ones, and how far each is from the goal")},
+${sec("What really drives it", "2-3 paragraphs: the few holdings, industries and companies behind most of its return and its swings, look-through overlap included")},
+${sec("Each holding and the job it does", "one paragraph per holding, in weight order: what it adds, what it costs the portfolio, and whether it earns its place")},
+${sec("The record: how it has done and why", "2-3 paragraphs against the S&P 500: periods, years, drawdowns, consistency, and which holdings explain them")},
+${sec("What it is exposed to: macro, world, trade and rules", "2-3 paragraphs through its industries: rates, the economy, trade and regulation, with the runs' reads")},
+${sec("What to expect if nothing changes", "2 paragraphs: the runs' 12-month expectations for its industries, the projection and its range")},
+${sec("What would make it better, and why", "2-3 paragraphs: the changes in order of value, each saying what it fixes and why the replacement beats the holding it replaces")}]}`;
   }
   function memoClean(x, ids) {
     if (!x || typeof x !== "object") return null;
@@ -338,16 +367,16 @@ Facts:
 ${facts}
 
 Return JSON only:
-{"holdings": [{"id": "H#", "action": "keep | add | trim | replace | sell", "headline": "one sentence", "why": "2-3 sentences with numbers: its record, its industries' outlook, its role, its risk", "instead": "for trim, replace or sell: what to buy with the money (ETFs from the facts), else ''"}]}`;
+{"holdings": [{"id": "H#", "action": "keep | add | trim | replace | sell", "headline": "one sentence", "why": "2-3 sentences with numbers: its record, its industries' outlook, its role, its risk", "instead": "for trim, replace or sell: what to buy with the money (ETFs from the facts), else ''", "better": "for trim, replace or sell: 2 sentences with numbers on why that is better than this holding (its record, risk, cost, yield and its industries' outlook side by side, and what it gives up), else ''"}]}`;
   }
   function holdClean(x, ids) {
     if (!x || typeof x !== "object") return null;
     const ok = new Set(ids), fix = (s) => String(s || "").replace(/\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/g, (m, id) => (ok.has(id) ? m : "")).replace(/\s+([.,;])/g, "$1").trim(), A = ["keep", "add", "trim", "replace", "sell"];
-    return (Array.isArray(x.holdings) ? x.holdings : []).map((h) => ({ id: String(h?.id || ""), action: A.includes(String(h?.action).toLowerCase()) ? String(h.action).toLowerCase() : "keep", headline: fix(h?.headline), why: fix(h?.why), instead: fix(h?.instead) })).filter((h) => ok.has(h.id));
+    return (Array.isArray(x.holdings) ? x.holdings : []).map((h) => ({ id: String(h?.id || ""), action: A.includes(String(h?.action).toLowerCase()) ? String(h.action).toLowerCase() : "keep", headline: fix(h?.headline), why: fix(h?.why), instead: fix(h?.instead), better: fix(h?.better) })).filter((h) => ok.has(h.id));
   }
   const idsOf = (t) => [...new Set([...String(t).matchAll(/^\[([A-Z]{1,2}\d{1,3}[a-z]?)\]/gm)].map((m) => m[1]))];
 
-  const PfDeep = { classKey, holdings, gradeDetail, opportunities, oppText, oppPrompt, oppClean, holdText, holdPrompt, holdClean, idsOf, RF, ERP, nav, riskSplit, project, monthlyPair, scenarios, fundamentals, companies, calendar, build, buildCurrent, text, memoPrompt, memoClean, METRICS };
+  const PfDeep = { classKey, holdings, gradeDetail, opportunities, oppText, oppPrompt, oppClean, holdText, holdPrompt, holdClean, idsOf, curMemoPrompt, RF, ERP, nav, riskSplit, project, monthlyPair, scenarios, fundamentals, companies, calendar, build, buildCurrent, text, memoPrompt, memoClean, METRICS };
   if (typeof module !== "undefined" && module.exports) module.exports = PfDeep;
   else root.PfDeep = PfDeep;
 })(typeof globalThis !== "undefined" ? globalThis : this);
