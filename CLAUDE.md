@@ -45,7 +45,7 @@ prompts keep `trimC`. It only decorates the DOM the app renders and is skipped i
 
 ## Portfolios
 
-- **Dashboard** (`pfDash`, maths in `web/pfx.js`, worked out once per load in `pfX`): one page with a sidebar, all code, no Claude.
+- **What to change → Your portfolio** (the old Dashboard tab, merged in Dec 2026; `pfDash`, maths in `web/pfx.js`, worked out once per load in `pfX`): one page with a sidebar, all code, no Claude, plus the analysis's read where there is one (`pfDash(..., add)`: the report card first, "You vs the target mix" after the industries, "What to do with each" holding after what it owns). It is the first tab and the first sub-tab; without an analysis it sits under the Grade this portfolio button. `runner/test/portfolio-browser.mjs [analysis.json.gz]` tests both.
   - At a glance: tiles, plus a written read (`PfX.read`).
   - Performance: value with the S&P 500 toggle, every holding in numbers (returns 1M-5Y, volatility, beta, risk share, yield, P/E,
     expense), drawdowns (today's mix over 5 years), rolling 6 months, where the return came from (bars and the full table).
@@ -56,7 +56,7 @@ prompts keep `trimC`. It only decorates the DOM the app renders and is skipped i
   - Income and costs; Wall Street on its biggest companies.
   - Prices are read from mid-2007 for the stress test. `pfLoad` also reads the 60 biggest companies inside the funds and each
     fund's 25 biggest (`pfInfo`: FMP profile and ratios, kept a week) so industries, regions and valuation are placed company by company. The old Analysis tab (`pfFundTab`, the fund pipeline) is no longer shown.
-- **What to change** = the older analysis (grade, recommended mix, new ETFs). Only the first version is written (on
+- **What to change**'s other sub-tabs = the older analysis (Overview, New portfolio, Opportunities, Macro, Deep dive: grade, recommended mix, new ETFs). Only the first version is written (on
   GitHub or here); the others are written when picked.
 - **Editor**: weights (or amounts) only; no shares, average cost or "bought on" (saving drops shares and avg cost).
 - **Ticker boxes** everywhere (portfolio editor, rebalance, Companies, Compare, Funds) share one search (`bindTickerBox`,
