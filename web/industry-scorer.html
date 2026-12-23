@@ -25770,13 +25770,20 @@ Reply with ONLY this JSON:
       if (x?.state === "done" && x.path && (S.ghApplied ||= {})[id] !== x.path + "@" + x.done_at) await indApply(name, x);
       if (S.selected === name && (x?.state !== was || x?.state === "failed")) renderReport(); }, () => {}); } catch {}
   }
+  /** When an industry's analysis was last written or revised, not when the page last saved it (a copy here only wins
+   * over a GitHub result when its analysis is newer, e.g. a run made here since; its numbers never decide it). */
+  const dataAt = (r) => { if (typeof r === "string") try { r = JSON.parse(r); } catch { return ""; }
+    const a = r?.agent; return [a?.run_at, a?.daily_at].filter(Boolean).map(String).sort().pop() || ""; };
   async function indApply(name, x, id = indJobId(name)) {
     S.ghApplied[id] = x.path + "@" + x.done_at;
     try {
       const res = await jobRead(x, id); if (!res?.records?.["run:" + slug(name)] && !res?.records?.["run:" + fileSlug(name)]) throw new Error("the result is for another industry");
       const have = await idbGet("run:" + slug(name)).catch(() => null), got = res.records["run:" + slug(name)] || res.records["run:" + fileSlug(name)];
-      if (have?.saved_at && got?.saved_at && have.saved_at > got.saved_at) return; // what's here is newer
-      if (S.selected === name && busy()) return; // never under a run in progress
+      // What's here is newer only when its contents are: the page saves the open industry every time it redraws (once
+      // a minute while a check or update runs), so the save time alone always beat the GitHub result.
+      if (dataAt(have) > dataAt(got)) return;
+      // Never under a run in progress: try again in 30 seconds (the request is done, so nothing else would bring it in).
+      if (S.selected === name && busy()) { delete S.ghApplied[id]; setTimeout(() => indApply(name, x, id), 30000); return; }
       if (_saveName) await flush();
       await importRecords({ format: "industry-scorer/results", ...res });
       if (res.sector) S.sectorRec[res.sector] = (await secGet(res.sector).catch(() => null)) || S.sectorRec[res.sector];
