@@ -61,8 +61,15 @@ prompts keep `trimC`. It only decorates the DOM the app renders and is skipped i
     `web/pfwhy.js` `PfWhy.parts`: each grade's points earned and lost, worst first, why, and what would raise it; the
     strategist's written `verdict.parts` replace code's reasons, `verdict.behaviour` says why it behaves as it does) and
     **Your portfolio, analyzed** (`curMemoView`: `PfDeep.curMemoPrompt`, a full memo of today's holdings, written with
-    the first version as `write.improved.curMemo`); each replaced holding has **Why X is better than Y** (`swapBox`:
-    the review's `better` and `PfWhy.compare`, measure by measure, with trade-offs); then its macro and foreign affairs
+    the first version as `write.improved.curMemo`); each switch (trim, replace or sell) has **Why X instead of Y** (`swapCaseView`; `PfWhy.pairs` follows the
+    review's choice of ETF and names the others when the money is spread): ten counts side by side, never returns alone
+    (`PfWhy.swapCase`: what each really owns, the runs' outlook and why, valuation, quality and growth, concentration and
+    overlap, risk on its own and inside the portfolio, the record, income and cost), who has the edge, what you give up,
+    and the switch's own analyst (`PfDeep.swapPrompt` on `PfWhy.swapFacts`, one call per switch after the review, saved
+    as `write.improved.swaps`/`swapFacts`: verdict, a three-paragraph case, each count's meaning, when keeping it would
+    be right, how to switch). **What the change does to your whole portfolio** (`impactView`, `PfWhy.impact`: grade,
+    volatility, drops, crises, bonds, target and avoided industries, outlook, valuation, concentration, income, cost)
+    leads Overview and New portfolio and closes Your portfolio; then its macro and foreign affairs
     (`intelParts(A, "current")`: big picture, macro, world, trade, regulation, disagreements, calendar).
   - **Overview**: as before, with each holding's action and why the replacement is better, each new ETF's "Replaces …"
     line, then how each ETF was chosen and how it was built (from the old Deep dive).
