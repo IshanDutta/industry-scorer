@@ -99,6 +99,7 @@ label.check { display: inline-flex; gap: 8px; align-items: center; font-size: 13
 .notice.err { background: var(--err-bg); color: var(--err-ink); }
 .notice.info { background: var(--sunk); color: var(--ink); }
 .notice.ok { background: color-mix(in srgb, var(--pos, #3f9d6a) 14%, var(--surface)); color: var(--ink); border-left: 3px solid var(--pos, #3f9d6a); }
+.ana-solo { margin-top: 16px; } .ana-solo-h { font-size: 20px; margin: 0 0 10px; }
 .review-done { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); } .review-done.err { color: var(--err-ink); }
 .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; flex-basis: 100%; }
 .progress > i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
@@ -8957,7 +8958,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); } catch (e) { alert("Couldn't save the file: " + (e?.message || e)); } }
 
   // ------------------------------------------------------------- render: Portfolios tab
-  const PF_TABS = [["overview", "Dashboard"], ["holdings", "Holdings"], ["changes", "What to change"], ["edit", "Edit holdings"]];
+  // The old Dashboard is now What to change → Your portfolio (the numbers and the analysis's read together).
+  const PF_TABS = [["changes", "What to change"], ["holdings", "Holdings"], ["edit", "Edit holdings"]];
   const GRADE_CLS = (l) => (/^A/.test(l) ? "gA" : /^B/.test(l) ? "gB" : /^C/.test(l) ? "gC" : /^D/.test(l) ? "gD" : /^F/.test(l) ? "gF" : "gC");
   const gradeBadge = (g, size = 56) => (g?.letter && g.letter !== "—" ? `<div class="grade-ring ${GRADE_CLS(g.letter)}" style="--sz:${size}px;--p:${Math.max(0, Math.min(100, g.score || 0))}"><b>${esc(g.letter)}</b></div>` : "");
   const tickColor = (t) => { let h = 0; for (const c of String(t)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; };
@@ -8965,7 +8967,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
   function renderPortfolio() {
     const el = $("pf"); if (!el || S.tab !== "portfolios") return;
     if (!S.pfStore || !S.pfInit) { if (!S.pfStore) el.innerHTML = `<div class="small muted">Opening your portfolios</div>`; S.pfInit = true; pfStore().then(() => { renderPortfolio(); pfLoad(); pfAnaRestore(); }); if (!S.pfStore) return; }
-    const st = S.pfStore, p = pfActive(), tab = PF_TABS.some(([k]) => k === S.pfTab) ? S.pfTab : "overview";
+    const st = S.pfStore, p = pfActive(), tab = PF_TABS.some(([k]) => k === S.pfTab) ? S.pfTab : "changes"; // "overview" and "analysis" (the old tabs) open What to change
     const D = S.pfData && S.pfData.key === pfSyms(p).join(",") ? S.pfData : null;
     const hs = pfHoldings(p, D), pos = pfPositions(p, hs, D), mv = PMode.marketValues({ ...p, holdings: hs }), total = pos?.total > 0 ? pos.total : mv.reduce((a, h) => a + (h.marketValue || 0), 0);
     const gain = pos?.total > 0 && pos.cost > 0 ? pos.total - pos.cost : NaN, day = hs.reduce((s, h) => s + (num(h.weight) || 0) / 100 * (isNum(num(h.change)) ? num(h.change) / 100 : 0), 0);
@@ -8981,7 +8983,8 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
           <details class="pf-more"><summary>More</summary><div><button class="sm" data-pf="dup">Duplicate</button><button class="sm" data-pf="csv">Export CSV</button><button class="sm" data-pf="json">Export JSON</button><button class="sm" data-pf="refresh" ${S.pfLoading ? "disabled" : ""}>Fetch prices again</button>${st.list.length > 1 ? `<button class="sm" data-pf="del">Delete portfolio</button>` : ""}</div></details></div></div></section>`;
     const tabs = `<nav class="pf-tabs" role="tablist">${PF_TABS.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-pf="tab-${k}">${l}${k === "edit" ? `<i class="dirty-dot" data-dot="edit" title="Edits not saved yet" hidden></i>` : ""}${k === "changes" && g ? ` <span class="pf-mini ${GRADE_CLS(g.letter)}">${esc(g.letter)}</span>` : k === "changes" && running ? ' <span class="pf-dot"></span>' : ""}</button>`).join("")}</nav>`;
     const notes = `${S.pfLoading ? `<div class="notice info"><span>${esc(S.pfLoading)}</span></div>` : ""}${S.pfErr ? `<div class="notice err"><span>${esc(S.pfErr)}</span></div>` : ""}${!S.mcp ? `<div class="notice warn"><span>Open this page in Claude to read prices; the editor works without them.</span></div>` : ""}`;
-    const body = tab === "edit" ? pfEditorView(p, hs) : tab === "changes" ? anaView(p, A, job) : tab === "holdings" ? pfHoldingsView(p, hs, D, total, pos) : pfDash(p, hs, D, total, pos);
+    const ctx = { hs, D, total, pos };
+    const body = tab === "edit" ? pfEditorView(p, hs) : tab === "holdings" ? pfHoldingsView(p, hs, D, total, pos) : anaView(p, A, job, ctx);
     el.innerHTML = chips + hero + notes + (S.pfRebal ? pfRebalView(p, hs, total, pos) : "") + tabs + `<div class="pf-body">${body}</div>` + questionnaireView();
     wireCharts(el); wireSpy(el); pfBind(el); pfDots();
   }
@@ -9207,7 +9210,12 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       if (rest > 0) put(/emerging/i.test(nm) ? "em" : /international|developed|ex-us|eafe|europe|japan|pacific|foreign|world|global/i.test(nm) ? "eu" : "us", rest); }
     return tot ? Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v / tot])) : null;
   }
-  function pfDash(p, hs, D, total, pos) {
+  /**
+   * Your portfolio (What to change → Your portfolio): every number about the portfolio, worked out by code (pfX), with
+   * the analysis's read where there is one (add: the report card, what to do with each holding, and the industry mix
+   * against the target), in one page with a sidebar.
+   */
+  function pfDash(p, hs, D, total, pos, add = null) {
     if (!hs.length) return `<section class="panel pf-empty"><h2>No holdings yet</h2><p class="muted">Add stocks, ETFs or mutual funds, by weight or dollar amount.</p><button class="primary" data-pf="tab-edit">Add holdings</button></section>`;
     if (!D) return `<section class="panel"><div class="skel" style="height:140px"></div><div class="small muted" style="margin-top:8px">${S.pfLoading ? esc(S.pfLoading) : S.mcp ? "Press Fetch prices again to load prices." : "Open this page in Claude to read prices."}</div></section>`;
     const X = pfX(p, hs, D, total, pos), { per, m, ms, nv, spyNav, bt, btSpy, mbt, mbtS, rc, corr, dd, cal, ds, ds1, roll, ep, proj, w } = X;
@@ -9398,14 +9406,17 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const streetSec = stItems.length ? sec("pfx-street", "Wall Street on what it holds", "its 10 biggest companies, counting what the funds hold", streetSlot(stItems, { what: "companies in the portfolio", coverage: stItems.reduce((a, x) => a + x.w, 0), label: p.name })) : "";
     const evList = evs.length ? sec("pf-events", "Rebalances", `${evs.length}`, `<ul class="dlist small">${evs.slice().reverse().map((e) => `<li><b class="mono">${esc(e.date)}</b> ${esc(e.label || "Rebalance")}: ${(e.trades || []).filter((t) => Math.abs(t.amountUsd) >= 1).map((t) => `<span class="pill ${t.amountUsd > 0 ? "pos" : "neg"}">${t.amountUsd > 0 ? "BUY" : "SELL"} ${esc(t.ticker)} $${Math.abs(Math.round(t.amountUsd)).toLocaleString()}</span>`).join(" ")}</li>`).join("")}</ul>`) : "";
     const it = (ok, id, l) => (ok ? [id, l] : null);
-    const groups = [{ label: "At a glance", items: [["pfx-glance", "At a glance"]] },
+    const withId = (html, id) => (html ? html.replace(/^(\s*)<section /, `$1<section id="${id}" `) : "");
+    const cardA = withId(add?.card, "pf-card"), holds = withId(add?.holds, "pf-holds"), mixA = withId(add?.mix, "pf-mix");
+    const groups = [{ label: "Our verdict", items: [it(cardA, "pf-card", "Report card")] }, { label: "At a glance", items: [["pfx-glance", "At a glance"]] },
       { label: "Performance", items: [["pf-perf", "Value"], ["pfx-det", "Every holding"], it(ddSec, "pfx-dd", "Drawdowns"), it(rollSec, "pfx-roll", "Rolling 6 months"), it(attr, "pf-attr", "Where the return came from")] },
       { label: "Risk", items: [it(riskSec, "pfx-risk", "Risk & ratios"), it(rcSec, "pfx-rc", "Who carries the risk"), it(corrSec, "pfx-corr", "How they move together"), it(stressSec, "pfx-stress", "Stress test")] },
-      { label: "What it owns", items: [["pfx-alloc", "Sectors & regions"], it(valSec, "pfx-val", "Valuation & quality"), it(lookSec, "pfx-look", "The companies inside"), it(indSec, "pfx-ind", "Industries & our calls")] },
+      { label: "What it owns", items: [["pfx-alloc", "Sectors & regions"], it(valSec, "pfx-val", "Valuation & quality"), it(lookSec, "pfx-look", "The companies inside"), it(indSec, "pfx-ind", "Industries & our calls"), it(mixA, "pf-mix", "You vs the target mix")] },
+      { label: "Each holding", items: [it(holds, "pf-holds", "What to do with each")] },
       { label: "Income & costs", items: [["pfx-inc", "Income & costs"]] },
       { label: "Wall Street", items: [it(streetSec, "pfx-street", "Ratings")] },
       { label: "History", items: [it(evList, "pf-events", "Rebalances")] }];
-    return `<div class="shell">${sideNav(groups)}<div class="stream">${glance}${perf}${detSec}${ddSec}${rollSec}${attr}${riskSec}${rcSec}${corrSec}${stressSec}${allocSec}${valSec}${lookSec}${indSec}${incSec}${streetSec}${evList}</div></div>`;
+    return `<div class="shell">${sideNav(groups.filter((g) => g.items.some(Boolean)))}<div class="stream">${cardA}${glance}${perf}${detSec}${ddSec}${rollSec}${attr}${riskSec}${rcSec}${corrSec}${stressSec}${allocSec}${valSec}${lookSec}${indSec}${mixA}${holds}${incSec}${streetSec}${evList}</div></div>`;
   }
   document.addEventListener("click", (ev) => { const t = ev.target.closest("[data-ind-go], [data-sec-go]"); if (!t || !t.closest("#pfx-ind")) return; const root = $("pfx-ind");
     const go = (el) => { if (!el) return; el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); el.classList.remove("pfx-flash"); void el.offsetWidth; el.classList.add("pfx-flash"); };
@@ -9994,7 +10005,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
       <span class="qb-sep"></span><span class="qb-item" style="--tc:${tier.color}">${qIco("zap", "qb-zap")}<span class="muted">Risk:</span><span class="q-badge sm">${esc(tier.label)} (${Math.round(d.aggressiveness)}%)</span></span>
       <span class="qb-end"><button class="sm q-ghost" data-pf="gq-open">${qIco("pencil")}Edit Goals</button>${extra}</span></div>`;
   }
-  function anaView(p, A, job) {
+  function anaView(p, A, job, ctx = {}) {
     const run = S.pfAnaRun?.pid === p.id ? S.pfAnaRun : null, gh = job && /queued|running/.test(job.state || "") ? job : null;
     const elapsed = (iso) => { const m = Math.round((Date.now() - Date.parse(iso || 0)) / 60000); return m < 1 ? "just now" : m + " min ago"; };
     const status = run ? `<section class="panel pf-run"><div class="pf-spin"></div><div><b>Analyzing here</b><div class="small muted">${esc(run.step || "")}${run.n ? ` (${run.done}/${run.n})` : ""}</div>${run.n ? `<div class="meter" style="margin-top:6px"><i style="width:${Math.round((run.done / run.n) * 100)}%;background:var(--accent)"></i></div>` : ""}</div><button class="sm" data-pf="ana-stop">Stop</button></section>`
@@ -10010,8 +10021,10 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
         <li><b>Bring it in:</b> when the run is green, press <i>Update everything from GitHub</i> at the top of the page. The grade and recommendations appear here by themselves.</li></ol></section>` : "";
     if (A) { const btns = S.mcp && S.pfGithub !== false ? `<button class="sm primary" data-pf="ana-github" ${run || gh ? "disabled" : ""}>Analyze again</button>` : `<button class="sm primary" data-pf="ana-here" ${run || !S.mcp ? "disabled" : ""}>Analyze again</button>`;
       const bar = goalsBanner(btns);
-      return status + manual + bar + (S.pfAnaErr?.[p.id] ? `<div class="notice err"><span>${esc(S.pfAnaErr[p.id])}</span></div>` : "") + `<div class="small muted">Analyzed ${esc(fmtDate(A.day))} · ${A.rows?.length || 0} industry runs · ${A.discovered} ETFs found holding the target companies</div>` + anaResult(p, A); }
-    return status + manual + goalsBanner() + go;
+      return status + manual + bar + (S.pfAnaErr?.[p.id] ? `<div class="notice err"><span>${esc(S.pfAnaErr[p.id])}</span></div>` : "") + `<div class="small muted">Analyzed ${esc(fmtDate(A.day))} · ${A.rows?.length || 0} industry runs · ${A.discovered} ETFs found holding the target companies</div>` + anaResult(p, A, ctx); }
+    // No analysis yet: Your portfolio is still every number about it (no Claude), under the button that grades it.
+    const dash = ctx.hs ? `<div class="ana-solo"><h2 class="ana-solo-h">Your portfolio</h2>${pfDash(p, ctx.hs, ctx.D, ctx.total, ctx.pos)}</div>` : "";
+    return status + manual + goalsBanner() + go + dash;
   }
   /** The report card for one version (today's portfolio or a recommendation). */
   /** The numbers behind one grade of today's portfolio (A: the analysis result). */
@@ -10271,7 +10284,7 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     const body = { "iv-snap": snap, "iv-macro": macro, "iv-world": worldS, "iv-trade": tradeS, "iv-reg": regS, "iv-cycle": cycleS, "iv-debate": debS, "iv-times": timesS, "iv-ind": indS, "iv-cal": calS }[cur];
     return head + (body || `<section class="panel"><div class="small muted">The industry reports behind this portfolio have nothing on this yet.</div></section>`);
   }
-  function anaResult(p, A) {
+  function anaResult(p, A, ctx = {}) {
     if (!A?.sels) return "";
     const W0 = A.write?.improved || A.write?.recommended || {}, wr0 = (t) => recRich(t, W0.dossier || ""), gC = A.grades?.current;
     const cur = A.current ? reportCard(gC, `Your portfolio today: ${gC?.letter}`, `Report card · ${A.goalFull.label} goal · ${A.goalFull.horizon}`, W0.verdict, wr0, A) : "";
@@ -10280,11 +10293,14 @@ button.pfx-dl:hover { background: var(--sunk); } .pfx-dl i, .pfx-dot { width: 12
     if (A.current) { const got = new Map(A.current.ach.industries.map((x) => [x.name, x.got])), rows = [...A.tgt.held.map((h) => ({ name: h.name, t: h.target, g: got.get(h.name) || 0 })), ...A.current.ach.industries.filter((x) => !x.target && x.got > 0.01).map((x) => ({ name: x.name, t: 0, g: x.got }))].sort((a, b) => Math.max(b.t, b.g) - Math.max(a.t, a.g)).slice(0, 18), mx = Math.max(...rows.map((r) => Math.max(r.t, r.g)), 0.01);
       mixS = `<section class="panel"><div class="panel-head"><h2>Where you are vs where the runs say to be</h2><span class="small muted">your look-through industry mix against the target for this goal</span></div><div class="pf-vs">${rows.map((r) => `<div class="pf-vs-row"><span class="ellip">${esc(r.name)}</span><div class="pf-vs-bars"><i class="t" style="width:${(r.t / mx) * 100}%"></i><i class="g" style="width:${(r.g / mx) * 100}%"></i></div><span class="mono small ${r.g - r.t > 0.02 ? "down" : r.t - r.g > 0.02 ? "up" : "muted"}">${pct(r.g, false, 0)} → ${pct(r.t, false, 0)}</span></div>`).join("")}</div>
         <div class="legend"><span><i style="background:var(--accent)"></i>target</span><span><i style="background:var(--c3)"></i>yours today</span></div></section>`; }
-    const R = recView(A, true); if (!R || typeof R === "string") return cur + holdingsView(A) + mixS + deskView(A) + (R || "");
-    const tabs = [["overview", "Overview"], ["portfolio", "Your portfolio"], ["new", "New portfolio"], ["opps", "Opportunities", (A.desk || []).length], ["macro", "Macro & foreign affairs"], ["deep", "Deep dive"]];
-    const sub = tabs.some(([k]) => k === S.anaSub) ? S.anaSub : "overview";
+    // Your portfolio: the numbers (the old Dashboard) with the analysis's read in place: the report card first, the
+    // industry mix against the target beside the industries, what to do with each holding after what it owns.
+    const yours = () => (ctx.hs ? pfDash(p, ctx.hs, ctx.D, ctx.total, ctx.pos, { card: cur, holds: holdingsView(A), mix: mixS }) : cur + holdingsView(A) + mixS);
+    const R = recView(A, true); if (!R || typeof R === "string") return yours() + deskView(A) + (R || "");
+    const tabs = [["portfolio", "Your portfolio"], ["overview", "Overview"], ["new", "New portfolio"], ["opps", "Opportunities", (A.desk || []).length], ["macro", "Macro & foreign affairs"], ["deep", "Deep dive"]];
+    const sub = tabs.some(([k]) => k === S.anaSub) ? S.anaSub : "portfolio";
     const nav = `<div id="ana-top"></div><nav class="ana-nav">${tabs.map(([k, l, c]) => `<button class="${k === sub ? "on" : ""}" data-pf="ana-sub-${k}">${l}${c ? `<span class="cnt">${c}</span>` : ""}</button>`).join("")}</nav>`;
-    const body = sub === "overview" ? anaOverview(A, R) : sub === "portfolio" ? cur + holdingsView(A) + mixS : sub === "macro" ? intelView(A) : sub === "opps" ? deskView(A) || `<section class="panel"><div class="small muted">No opportunities in this analysis: analyze again.</div></section>`
+    const body = sub === "overview" ? anaOverview(A, R) : sub === "portfolio" ? yours() : sub === "macro" ? intelView(A) : sub === "opps" ? deskView(A) || `<section class="panel"><div class="small muted">No opportunities in this analysis: analyze again.</div></section>`
       : sub === "new" ? R.head + R.memo + R.etf + R.track + R.proj + R.own + R.imp + R.plan : sleevesView(A) + R.ind + R.bond + R.co + R.ovl + R.look + R.hz + R.opp + R.risk + R.stress + R.method;
     return nav + body;
   }
