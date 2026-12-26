@@ -298,18 +298,26 @@ JSON shape:
     const s = String(text || ""); const start = s.search(/[\[{]/); if (start < 0) return null;
     const body = s.slice(start);
     try { return JSON.parse(body); } catch {}
-    const stack = []; let inStr = false, esc = false, lastSafe = -1, safeStack = null;
+    // Walk the text keeping a copy (out) that leaves out any closing bracket matching nothing open (a stray "}" the
+    // model added, as in "...]}}]}"), then parse it whole, or cut back to the last complete value and close what is open.
+    const stack = []; let inStr = false, esc = false, out = "", lastSafe = -1, safeStack = null;
     for (let i = 0; i < body.length; i++) {
       const c = body[i];
-      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
-      if (c === '"') { inStr = true; continue; }
-      if (c === "{" || c === "[") stack.push(c);
-      else if (c === "}" || c === "]") { stack.pop(); if (!stack.length) { try { return JSON.parse(body.slice(0, i + 1)); } catch { return null; } } lastSafe = i; safeStack = [...stack]; }
-      else if (c === ",") { lastSafe = i - 1; safeStack = [...stack]; }
+      if (inStr) { out += c; if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') { inStr = true; out += c; continue; }
+      if (c === "{" || c === "[") { stack.push(c); out += c; }
+      else if (c === "}" || c === "]") {
+        if (stack[stack.length - 1] !== (c === "}" ? "{" : "[")) continue; // stray: dropped
+        stack.pop(); out += c;
+        if (!stack.length) { try { return JSON.parse(out); } catch { return null; } }
+        lastSafe = out.length - 1; safeStack = [...stack];
+      }
+      else if (c === ",") { lastSafe = out.length - 1; safeStack = [...stack]; out += c; }
+      else out += c;
     }
     if (lastSafe < 0 || !safeStack) return null;
     const close = safeStack.slice().reverse().map((c) => (c === "{" ? "}" : "]")).join("");
-    try { return JSON.parse(body.slice(0, lastSafe + 1).replace(/,\s*$/, "") + close); } catch { return null; }
+    try { return JSON.parse(out.slice(0, lastSafe + 1).replace(/,\s*$/, "") + close); } catch { return null; }
   }
 
   function verdictPrompt(doc, bodies, books, ctx, T) {

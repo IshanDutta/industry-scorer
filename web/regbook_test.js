@@ -137,5 +137,12 @@ const today = "2026-10-18";
     { "mali-ministry-of-mines-mining-code": "mali-old" }, "core names pair");
   assert.deepStrictEqual(RB.matchBooks([{ name: "Ministry of Mines (Peru)" }], [{ key: "a", body: "Ministry of Mines (Chile)" }, { key: "b", body: "Ministry of Mines (Peru)" }]),
     {}, "two books with the same core name: a tie pairs nothing");
+
+  // repairJson: a stray closing bracket (the North Korea answer ended "...]}}]}") is dropped; everything else as before.
+  assert.deepStrictEqual(RB.repairJson('{"countries":[{"country":"North Korea","watch":["a","b"]}}]}'), { countries: [{ country: "North Korea", watch: ["a", "b"] }] });
+  assert.deepStrictEqual(RB.repairJson('Here it is: {"a":1,"b":[1,2]}'), { a: 1, b: [1, 2] }, "valid JSON after text");
+  assert.deepStrictEqual(RB.repairJson('{"a":1,"b":[1,2],"c":"cut sh'), { a: 1, b: [1, 2] }, "a cut answer still ends at its last whole value");
+  assert.deepStrictEqual(RB.repairJson('{"a":"has } and ] inside","b":2}}'), { a: "has } and ] inside", b: 2 }, "brackets inside strings are text");
+  assert.strictEqual(RB.repairJson("no json here"), null);
   console.log("regbook tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });
