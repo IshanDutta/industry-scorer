@@ -77,9 +77,13 @@ function withCacheMarks(messages) {
 }
 /** The cached prefix of a request (its first message's blocks up to the last cache breakpoint), as a key; null when it has none. */
 export function cachedPrefixKey(params) {
-  const c = params?.messages?.[0]?.content; if (!Array.isArray(c)) return null;
-  let last = -1; c.forEach((b, i) => { if (b?.cache_control) last = i; }); if (last < 0) return null;
-  return hash({ model: params.model, system: params.system || "", blocks: c.slice(0, last + 1).map((b) => b.text || "") });
+  const ks = cachedPrefixKeys(params); return ks.length ? ks[ks.length - 1] : null;
+}
+/** A key for the prefix up to each cache breakpoint of the first message, shortest first ([] when it has none). */
+export function cachedPrefixKeys(params) {
+  const c = params?.messages?.[0]?.content; if (!Array.isArray(c)) return [];
+  const out = []; c.forEach((b, i) => { if (b?.cache_control) out.push(hash({ model: params.model, system: params.system || "", blocks: c.slice(0, i + 1).map((x) => x.text || "") })); });
+  return out;
 }
 /** Strip any marks (for paths that send the prompt elsewhere, e.g. the fallback text). */
 export const unmark = (t) => String(t).split(CACHE_MARK).join("\n\n");
@@ -306,16 +310,19 @@ export class Sampler {
     }
   }
   async direct(key, params) {
-    // Requests that share a cached prefix (two halves of one desk reading the same dossier): the second waits until the
-    // first has started answering, by when the prefix is in the cache, so it reads it at a tenth of the price instead
-    // of writing it again. At most 45 seconds; then it goes anyway.
-    const pk = cachedPrefixKey(params); let release = null;
-    if (pk) { const busy = this.prefixes.get(pk); if (busy) await Promise.race([busy, sleep(45000)]); else this.prefixes.set(pk, new Promise((r) => (release = r))); }
+    // Requests that share a cached prefix (two halves of one desk reading the same dossier, or a fund's parts all
+    // starting with its base material): a later one waits until the first with that prefix has started answering, by
+    // when the prefix is in the cache, so it reads it at a tenth of the price instead of writing it again. Each
+    // breakpoint's prefix is checked, shortest first; a prefix no one is writing yet is claimed by this request. At most
+    // 45 seconds for each; then it goes anyway.
+    const mine = [];
+    for (const pk of cachedPrefixKeys(params)) { const busy = this.prefixes.get(pk);
+      if (busy) await Promise.race([busy, sleep(45000)]); else { let r; this.prefixes.set(pk, new Promise((res) => (r = res))); mine.push([pk, r]); } }
     while (this.inflight >= this.directConcurrency) await sleep(200);
     this.inflight++;
-    const t = Date.now(), started = () => { if (release) { release(); release = null; } };
+    const t = Date.now(), started = () => { for (const m of mine) if (m[1]) { m[1](); m[1] = null; } };
     try { const msg = await this.stream(params, started); this.record(key, msg, true, Date.now() - t); return msg; }
-    finally { this.inflight--; started(); if (pk) setTimeout(() => this.prefixes.delete(pk), 240000); }
+    finally { this.inflight--; started(); for (const [pk] of mine) setTimeout(() => this.prefixes.delete(pk), 240000).unref?.(); }
   }
   /** One request at the standard price, streamed (so a long answer never hits an idle-connection timeout). */
   async stream(params, onStart = null) {

@@ -398,8 +398,20 @@ Sizes: 3-6 standouts, only among the holdings with figures; never invent a numbe
     exp_rules: "You write the regulation half of the trade and regulation part of a six-part analysis, the way the company page reads its industry's report: for this fund, every rule in its industries' rule books and every policy, litigation and deal item, row by row, with the overall read. A colleague writes the trade, and others the rest, at the same time.",
   };
   /** The prompt for one part ("core" | "calls" | "context" | "exposures"). dz: dossier(). */
-  function partPrompt(fd, dz, part, today) {
-    return `You are a fund analyst on an investment research team. Today is ${today}. The team has analyzed US industries one at a time (each with a lead strategist's 1M-12M calls, scenarios, macro, world-events, trade and regulation reports), and code has mapped this fund's holdings onto those industries and weighted every figure by the fund's weights. ${INTRO[part]}
+  /**
+   * Prompt caching on GitHub (mark = the sampler's CACHE_MARK; empty in the browser): every part starts with the same
+   * words and the fund's base material, then a mark, so the first part to start writes that prefix to the cache and
+   * the other ten read it at a tenth of the price. Parts that also share material (GROUP) put it next, then a second
+   * mark. The part's own instructions, the rest of its material, its industry reads and its schema follow. Each part
+   * still reads exactly the material it always did; only the order changed.
+   */
+  const GROUP = { core: ["score", "hold", "tech"], markets: ["score", "hold", "tech"], calls: ["perf", "tech"], context: ["perf", "tech"],
+    world_macro: ["aff_macro"], world_ind: ["aff_macro"], exp_trade: ["hold"], exp_rules: ["hold"] };
+  function partPrompt(fd, dz, part, today, { mark = "" } = {}) {
+    const blk = (names) => names.map((b) => dz.blocks[b]).filter(Boolean).join("\n\n");
+    const own = BLOCKS[part].filter((b) => b !== "base"), grp = (GROUP[part] || []).filter((b) => own.includes(b)), rest = own.filter((b) => !grp.includes(b));
+    const shared = blk(grp);
+    return `You are a fund analyst on an investment research team. Today is ${today}. The team has analyzed US industries one at a time (each with a lead strategist's 1M-12M calls, scenarios, macro, world-events, trade and regulation reports), and code has mapped this fund's holdings onto those industries and weighted every figure by the fund's weights. Several analysts write parts of this fund's analysis at the same time; your part, and the rest of the material it needs, follow the shared material below.
 
 Rules:
 - Use only the facts and numbers below. Don't invent figures, holdings, events or dates; every number you use must appear below.
@@ -409,7 +421,9 @@ Rules:
 - Short and specific: every sentence makes a judgment with a number. No filler.
 - Be honest about coverage: private companies, foreign listings and code-only industries limit how sure you can be.
 
-${BLOCKS[part].map((b) => dz.blocks[b]).filter(Boolean).join("\n\n")}
+${dz.blocks.base || ""}${mark || "\n\n"}${shared ? `${shared}${mark || "\n\n"}` : ""}YOUR PART: ${INTRO[part]}
+
+${blk(rest)}
 
 ${indReadsBlock(fd, part)}
 

@@ -76,3 +76,17 @@ console.log("sampler tests passed");
   assert.strictEqual(s6.models.default, "claude-sonnet-5-5", "an explicit setting wins");
   console.log("settings tests passed");
 }
+// shared cached prefixes: a fund's parts all start with the same base (first mark) and pairs share more (second mark);
+// a later request waits on every prefix someone is already writing, so it reads the cache instead of writing it again
+{
+  const { CACHE_MARK } = await import("../lib/sampler.mjs");
+  const s7 = new Sampler({ apiKey: "k", mode: "direct", directConcurrency: 10, log: () => {} }), log = [];
+  s7.stream = async (params, onStart) => { const t = params.messages[0].content.map((b) => b.text).join("|"); log.push("start " + t.slice(-2)); await new Promise((r) => setTimeout(r, 30)); onStart?.(); await new Promise((r) => setTimeout(r, 30));
+    return { stop_reason: "end_turn", content: [{ type: "text", text: '{"ok":1}' }], usage: { input_tokens: 1, output_tokens: 1 } }; };
+  const ask = (id, p) => s7.ask(id, { verb: "json", input: p, modelTier: "complex" });
+  const base = "BASE".repeat(10), grp = "GROUP".repeat(10);
+  await Promise.all([ask("a", base + CACHE_MARK + grp + CACHE_MARK + "a1"), ask("b", base + CACHE_MARK + grp + CACHE_MARK + "b1"), ask("c", base + CACHE_MARK + "c1")]);
+  assert.strictEqual(log[0], "start a1", log.join(", ")); assert.strictEqual(log.length, 3, "all three ran");
+  const k = (p) => (s7.prefixes ? [...s7.prefixes.keys()].length : 0); assert.strictEqual(k(), 2, "two prefixes were written: the base, and the base with the pair's group");
+  console.log("shared prefix tests passed");
+}
